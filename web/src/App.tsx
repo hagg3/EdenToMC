@@ -7,7 +7,6 @@ type Phase = "idle" | "converting" | "done" | "error";
 
 type WasmModule = {
   convert: (bytes: Uint8Array, mapping?: string | null) => Uint8Array<ArrayBufferLike>;
-  generate_world: (params: string) => string;
 };
 
 export default function App() {
@@ -27,7 +26,7 @@ export default function App() {
       await mod.default();
       const jsonStr: string = mod.default_mapping_json();
       setMapping(JSON.parse(jsonStr));
-      wasmRef.current = { convert: mod.convert, generate_world: mod.generate_world };
+      wasmRef.current = { convert: mod.convert };
       setWasmReady(true);
     }).catch(e => {
       setStatus("Failed to load converter: " + e);

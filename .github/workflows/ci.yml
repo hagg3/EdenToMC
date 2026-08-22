@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy, rustfmt
+
+      - name: Cache Cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            converter/target
+          key: cargo-${{ hashFiles('converter/Cargo.lock') }}
+          restore-keys: cargo-
+
+      - name: cargo test
+        working-directory: converter
+        run: cargo test
+
+      - name: cargo clippy
+        working-directory: converter
+        run: cargo clippy -- -D warnings
+        continue-on-error: true
+
+      - name: cargo fmt --check
+        working-directory: converter
+        run: cargo fmt --check
+        continue-on-error: true

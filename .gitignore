@@ -6,3 +6,8 @@ web/node_modules/
 web/dist/
 
 # Wasm build artifacts tracked in src/wasm are intentional
+
+# macOS
+.DS_Store
+
+TESTERS/

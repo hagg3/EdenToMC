@@ -3,6 +3,10 @@ use std::io::Write;
 
 pub struct NbtBuf(pub Vec<u8>);
 
+impl Default for NbtBuf {
+    fn default() -> Self { Self::new() }
+}
+
 impl NbtBuf {
     pub fn new() -> Self { Self(Vec::new()) }
 

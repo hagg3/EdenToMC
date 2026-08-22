@@ -26,7 +26,7 @@ impl RegionBuf {
         payload.push(2u8); // zlib
         payload.extend_from_slice(&compressed);
 
-        let sectors_needed = (payload.len() + SECTOR - 1) / SECTOR;
+        let sectors_needed = payload.len().div_ceil(SECTOR);
         let offset_sector = self.next_sector;
         self.next_sector += sectors_needed;
 
@@ -114,6 +114,10 @@ fn chunk_local(c: i32) -> usize {
 pub struct AnvilArchive {
     /// region (rx, rz) → RegionBuf
     regions: HashMap<(i32, i32), RegionBuf>,
+}
+
+impl Default for AnvilArchive {
+    fn default() -> Self { Self::new() }
 }
 
 impl AnvilArchive {

@@ -3,9 +3,16 @@
 Converts [Eden World Builder](https://www.eden-game.com/) `.eden` worlds into playable
 Minecraft Java Edition **1.12** worlds, entirely in the browser.
 
-> **Full audit and roadmap: [`AUDIT-2026-08-22.md`](AUDIT-2026-08-22.md).** Read it before
-> making non-trivial changes — it records confirmed bugs, verified format facts, and
-> several deliberate "do not do this" decisions.
+> **Full audit: [`AUDIT-2026-08-22.md`](AUDIT-2026-08-22.md).** Read it before making
+> non-trivial changes — it records confirmed bugs, verified format facts, and several
+> deliberate "do not do this" decisions.
+>
+> **Implementation plan: [`working/PLAN-2026-08-22.md`](working/PLAN-2026-08-22.md).**
+> Phased roadmap derived from the audit, with model/effort and a gate per phase.
+> **Every agent session that completes work from this plan must edit the plan doc and
+> mark the corresponding phase done (or note partial progress) before finishing.** This
+> applies regardless of which doc a task was originally framed against — the plan doc is
+> the single source of truth for what's done.
 
 ## Repository layout
 
@@ -13,7 +20,6 @@ Minecraft Java Edition **1.12** worlds, entirely in the browser.
 |---|---|---|
 | Rust → WASM converter | `converter/src/` | **The shipped product.** Authoritative implementation. |
 | React web app | `web/` | **The shipped product.** Drag-and-drop, GitHub Pages. |
-| Legacy C++ CLI | repo-root `*.cpp` / `*.h`, `EdenFileReader.vcxproj` | ⚠️ **Does not compile on any platform** — see "C++ tree" below. Do not treat as a reference except for the header struct. |
 
 ## Build commands
 
@@ -39,30 +45,37 @@ The committed `web/src/wasm/` bundle is rebuilt by CI on push, but **not** by
 
 | File | Purpose |
 |---|---|
-| `lib.rs` | WASM entry points `convert()` / `default_mapping_json()` / `generate_world()`, plus the raw, ZIP and gzip conversion paths |
-| `eden.rs` | Parse `.eden`: header, column directory, sub-chunk addressing |
+| `lib.rs` | WASM entry points `convert()` / `default_mapping_json()`, and container detection (gzip magic → ZIP EOCD → raw) |
+| `eden.rs` | `.eden` format: `EdenHeader::parse`, directory parsing, chunk-size detection, `ColumnBands` |
+| `source.rs` | `ColumnSource`: `SliceSource` (raw) and `StreamSource<O: StreamOpener>` (ZIP, gzip) |
+| `pipeline.rs` | The one conversion loop: `convert_columns`, `WorldWriter`/`Anvil112`, `ConversionReport`, `package_zip` |
 | `block_map.rs` | Eden block type + paint byte → Minecraft 1.12 `{id: u8, meta: u8}` |
 | `nbt.rs` | Big-endian NBT writer + zlib helper |
 | `anvil.rs` | Chunk NBT + `.mca` region packing (4 KiB sectors) |
 | `level_dat.rs` | `level.dat` (gzip NBT, `DataVersion` 1343) |
-| `noise.rs`, `terrain.rs`, `eden_writer.rs` | Procedural generator + `.eden` writer — **dead code**, see below |
 
 ### Pipeline
 
 ```
 .eden bytes (raw | ZIP | gzip, auto-detected by magic/EOCD)
-  → header (192 B) → chunk directory → chunk-size detection (4 vs 16 bands)
-  → per column, per band: block_map::resolve(type, paint)
-  → Anvil sections (Blocks[4096] + Data[2048] nibbles)
-  → r.<rx>.<rz>.mca  +  level.dat  →  output ZIP
+  → source::{SliceSource | StreamSource}
+       header (192 B) → chunk directory → chunk-size detection (4 vs 16 bands)
+  → pipeline::convert_columns — per column, per band: block_map::resolve(type, paint)
+  → pipeline::Anvil112 — sections (Blocks[4096] + Data[2048] nibbles), r.<rx>.<rz>.mca, level.dat
+  → pipeline::package_zip
 ```
 
-Chunks are re-centred on the player's column: `out_cx = cx - player_chunk_x`.
+Collapsed into this single path in Phase 3 (2026-08-22); before that the loop, the
+directory parse, the detection and the packaging each existed three times over.
+
+Chunks are re-centred on the player's column: `out_cx = cx - player_chunk_x`. Columns are
+converted in ascending file-offset order, so output bytes are deterministic.
 
 ## Eden file format — assumptions this code makes
 
-Authoritative references, in order: the `WorldFileHeader` struct in `EdenFileLoader.h`
-(the game author's own), `~/eden-world-editor/DOCUMENTATION/02-file-format.md`, and
+Authoritative references, in order: the `WorldFileHeader` struct in
+`working/reference/WorldFileHeader.h` (preserved from the now-deleted C++ tree — it's the
+game author's own struct), `~/eden-world-editor/DOCUMENTATION/02-file-format.md`, and
 `MROB.txt`.
 
 ### Header — 192 bytes
@@ -86,12 +99,12 @@ after `name[50]` to 4-align `int version`. The old note in this file claiming by
 change struct *layout*. Verified against two real files (`broken-terrain-535608.eden` and
 a 74 MB game world): `i32 @ 90` = 262144, `i32 @ 92` = 4.
 
-⚠️ **The code currently still reads/writes at 90** (`eden.rs:107`, `lib.rs:225`,
-`lib.rs:456`, `eden_writer.rs:62`). This is a known, confirmed bug with a four-line fix —
-see the callout in `AUDIT-2026-08-22.md` §5. Symptoms: legacy 64z worlds with a *single*
-saved chunk convert to a ZIP containing only `level.dat` and no regions, silently; and
-generated `.eden` files tell the game `version = 0`, which triggers its legacy block-ID
-conversion.
+✅ **Fixed in Phase 2 (2026-08-22).** `EdenHeader::parse` reads `version` at 92 — one site
+since Phase 3, for all three containers. The old symptom — legacy 64z worlds with a
+*single* saved chunk silently converting to a ZIP containing only `level.dat` — is pinned
+by `converter/tests/parse_tests.rs` and `conversion_tests.rs`. Confirmed against four real
+worlds, in all of which `i32 @ 90` is exactly `version << 16`. `skycolors` is parsed by
+nobody: the field was dropped from `EdenHeader` in Phase 3 as dead weight.
 
 ### Axis convention — verified, do not "fix"
 
@@ -104,42 +117,59 @@ against VuencEdit's `write_spawn` (height → bytes 20–24) and against a real 
 the height; VuencEdit's own code says otherwise and is the authority.
 
 Voxel index inside a band: `x * 256 + y * 16 + z` (z = vertical, innermost).
-`eden.rs` names these `(x, z, y)` with `y` vertical — same formula, different letters.
+`eden::eden_voxel_idx` names these `(x, z, y)` with `y` vertical — same formula, different
+letters.
 
 ### Chunk directory
 
-`(i32 cx, i32 cy, u64 offset)` × N — 16 bytes each, read from `directory_offset` to EOF.
-The offset really is 64-bit; the u32 fallback in `eden.rs:94–103` is a leftover from
-MROB's original narrow reading and should go.
+`(i32 cx, i32 cy, u64 offset)` × N — 16 bytes each, read from `directory_offset` onwards
+(capped at `DIRECTORY_READ_LIMIT`, 4 MiB ≈ 262 K rows). The offset really is 64-bit and is
+read as such — the old u32 fallback was removed in Phase 3.
 
-⚠️ **No coordinate gate.** VuencEdit gates every row with `is_chunk_coord(c) = 0..1<<15`
-(mirroring the game's `twoToOne` hash). The game itself relies on that gate to skip a
-**signs section appended inside the directory region**, every row tagged `x = 0xffffffff`.
-Without the gate, such rows can be admitted as chunks — and, worse, a bogus offset landing
-within 131,072 bytes of a real one poisons the min-gap heuristic below, silently
-downgrading a 256z world to 64z.
+✅ **Coordinate gate — ported in Phase 4.** `eden::is_chunk_coord(c) = (0..1<<15)` mirrors
+the game's `twoToOne` hash constraint and is applied to *both* coordinates of every row,
+alongside `offset >= 192 && offset < directory_offset`. This is what skips the **signs
+section the game appends inside the directory region** (every row tagged `x = 0xffffffff`).
+The severe case it closes is not the junk chunk: it is that one bogus offset near a real
+one poisons min-gap and silently downgrades a 256z world to 64z. `quarry` has 12 such rows
+and they dragged its minimum column gap down to 60 bytes.
 
 ### Two chunk formats
 
-| Format | Chunk size | Bands | Z range | How it's detected here |
-|---|---:|---:|---|---|
-| Legacy 64z | 32,768 B | 4 | 0–63 | min offset gap < 131072 |
-| 256z ("New Dawn", version 5/6) | 131,072 B | 16 | 0–255 | min offset gap ≥ 131072 |
-| `NewFormat256z` (2026-08 game update, `version ≤ 4` but 256z chunks) | 131,072 B | 16 | 0–255 | same min-gap path — works, but only by luck |
+| Format | Chunk size | Bands | Z range |
+|---|---:|---:|---|
+| Legacy 64z | 32,768 B | 4 | 0–63 |
+| 256z ("New Dawn", version 5/6) | 131,072 B | 16 | 0–255 |
+| `NewFormat256z` (2026-08 game update) | 131,072 B | 16 | 0–255 |
 
 Each band is 8192 B: 4096 block-type bytes then 4096 paint bytes.
 
-⚠️ **Detection is weaker than VuencEdit's.** Min-gap needs ≥2 chunks, is fooled by a sign
-trailer, and the single-chunk fallback is broken by the `version` offset bug. VuencEdit's
-`detect_chunk_size_by_creature_gap` is ~12 lines and fixes all three:
+**Detection precedence** (`eden::detect_chunks_per_column`, hardened in Phase 4):
 
-```
-gap = directory_offset - (max_chunk_offset + candidate_size)
-valid iff gap == 0 || (gap % 60 == 0 && gap / 60 <= 400)   // 400-slot × 60 B creature block
-```
+1. `version >= 5` → 16 bands. Trustworthy only since the byte-92 fix.
+2. **Creature-gap** — VuencEdit's `detect_chunk_size_by_creature_gap`, ported verbatim:
+   ```
+   gap = directory_offset - (max_chunk_offset + candidate_size)
+   valid iff gap == 0 || (gap % 60 == 0 && gap / 60 <= 400)   // 400-slot × 60 B creature block
+   ```
+   Only one candidate can ever pass — the two differ by 98,304 and `98304 % 60 == 24`. It
+   works on single-column worlds and is immune to a poisoned directory. Verified on all
+   four `TESTERS/` worlds: the two legacy ones leave a 12,000-byte (200-slot) creature
+   block, the two 256z ones 24,000 (400-slot).
+3. Min-gap (smallest distance between consecutive column offsets) — kept only as a
+   fallback. It needs ≥2 columns and is **confirmed wrong on a real world**:
+   `quarry-NewFormat256z.zip`'s legitimate columns are 107,072 bytes apart despite being
+   131,072-byte 256z columns, so min-gap called it 64z and threw away z 64–255 of 30,000
+   columns until Phase 4.
+4. Otherwise the `version` field's implication.
 
-Both sample worlds checked during the audit have a 12,000-byte (200-slot) creature block
-immediately before their directory.
+The rule that fired is recorded in `ConversionReport::chunk_size_rule`. Note `quarry` is
+`version = 5`, so the older claim that `NewFormat256z` means "256z chunks behind
+`version ≤ 4`" does not match the only specimen we have — detection does not rely on it.
+
+Column reads are clamped to `min(next_column_offset, directory_offset)` and zero-filled
+beyond, so a short-span column never reads its neighbour's blocks (or directory rows) as
+terrain.
 
 ### Block types
 
@@ -148,7 +178,7 @@ immediately before their directory.
 `24–39` ramps (4 families × S/W/N/E), `40–55` wedges, `56` shingles, `57` neon, `58` glass,
 `59–61` water ¾/½/¼, `62–64` lava ¾/½/¼, `66–70` doors, `71` golden cube, `72` lightbox,
 `73` flower, `74` steel, `75–79` portals, `82–111` expansion pack.
-Full legacy list in `Constants.h`.
+Full legacy list in `converter/src/block_map.rs`.
 
 ⚠️ **`112–127` (2026-08 game update) are unmapped** and fall through to stone.
 `~/eden-world-editor/DOCUMENTATION/03-blocks-and-colors.md` has the donor table to port.
@@ -173,18 +203,17 @@ Known output-side gaps (all detailed in the audit):
 
 ## Key invariants and gotchas
 
-- **`converter/src/` is the authoritative implementation.** The only thing the C++ tree is
-  authoritative about is the header struct layout.
-- **The conversion loop exists three times** — `convert()`, `zip_stream_convert()`,
-  `gz_stream_convert()` — plus three copies of directory parsing, chunk-size detection and
-  output packaging. They have **already drifted** (different offset-validity checks,
-  different error behaviour on a bad `directory_offset`). Any fix here must be applied to
-  all three, or the three should be collapsed first. Collapsing them is item 4 of the
-  audit roadmap and is the prerequisite that makes everything else cheap.
-- **All three paths use `228` as the header size.** The header is 192. For the raw path
-  it's only a minimum-size check; for ZIP/gzip it's load-bearing (`read_exact(228)` then
-  `skip(directory_offset - 228)`) and self-consistent only because nothing in 192..228 is
-  ever read.
+- **`converter/src/` is the authoritative implementation.** There is no C++ tree anymore
+  (deleted — see "Decisions" below); the `WorldFileHeader` struct is preserved as
+  documentation at `working/reference/WorldFileHeader.h`.
+- **There is exactly one conversion loop** (Phase 3). Containers differ only in their
+  `ColumnSource`; everything downstream — recentring, the voxel loop, the block map,
+  packaging — has a single implementation. Do not add a fourth path; add a `ColumnSource`.
+- **`eden::HEADER_SIZE` is 192**, used by every path, and it is load-bearing in the stream
+  readers (`read_exact(192)` then `skip(directory_offset - 192)`). The old `228` constant
+  is gone.
+- **`Anvil112` is the only `WorldWriter`, deliberately.** The trait is a seam so a second
+  exporter is additive; writing one is explicitly *not* on the roadmap (audit §4).
 - **Streaming is input-only.** `AnvilArchive` holds every region in memory until
   `into_files()`, then re-deflates already-zlib-compressed payloads into another in-memory
   ZIP, which JS copies again into a `Blob`. Don't add to the output-side memory load.
@@ -192,37 +221,55 @@ Known output-side gaps (all detailed in the audit):
   `setTimeout(0)` in `App.tsx` does not yield *during* the call.
 - **The release profile is `opt-level = "z"` with `wasm-opt` disabled.** Measured: a 74 MB
   world converts in 1.3 s, so this is fine; don't "optimise" it without measuring.
-- **Almost no test coverage.** `lib.rs:645` is the only `#[test]` and it has zero
-  assertions (every check is a `println!`). CI never runs `cargo test`.
+- **Tests live in `converter/tests/`** (`fixtures.rs`, `golden.rs`, `parse_tests.rs`,
+  `conversion_tests.rs`, `testers.rs`) and CI runs `cargo test` plus
+  `cargo clippy --all-targets -- -D warnings`. The golden-output tests canonicalize each
+  `.mca` before hashing, so they pin content rather than sector placement or ZIP
+  timestamps. `conversion_tests::all_three_paths_agree_on_*` feeds one world through raw,
+  ZIP and gzip and demands identical output — that is the drift regression test, and any
+  change to `source.rs` must keep it green. `testers.rs` pins a golden hash per real world.
 - Chunks are re-centred on the player column, so output region indices depend on
   `pos` — a world's `.mca` filenames are not a function of its Eden chunk coordinates alone.
 
-## Dead code — decide, don't maintain
+## Decisions taken (Phase 0 of the plan)
 
-- **Terrain generator.** `terrain.rs`, `noise.rs`, `eden_writer.rs` and the
-  `generate_world()` WASM export are **unreachable from the shipped app** — the Generate
-  tab was removed in `15143c4` and `App.tsx` never calls it. ~600 lines of Rust plus the
-  C++ `TerrainGenerator`/`Noise` pair now serve only the (unbuildable) CLI, and
-  `eden_writer.rs` emits files the game reads as `version = 0`. Either re-expose it
-  (after fixing the version write) or delete it. The README still documents the tab.
-- **C++ tree.** Does not compile: `AnvilWriter.cpp` uses `time()` without `<ctime>`,
-  `TerrainGenerator.cpp` uses `std::sqrt` without `<cmath>`. Adding those two includes
-  fixes GCC/Clang — but the documented build is Visual Studio, and `EdenFileLoader.cpp` /
-  `AnvilWriter.cpp` use `<unistd.h>`, `getcwd` and POSIX `mkdir(…, 0755)`, none of which
-  MSVC has. Also: `main.cpp` hardcodes the input filename `FILE.eden`; `readDirectory`
-  leaks every `ColumnIndex`; `Constants.h` redefines `T_SIZE`/`T_HEIGHT` from
-  `EdenFileLoader.h`. Its only unique capability is MC → Eden; if that's wanted, port it
-  to Rust rather than reviving the build.
+- **Legacy C++ tree — deleted.** It never compiled on any platform. Its only unique
+  capability was MC → Eden; if that's ever wanted, it should be a Rust rewrite (the
+  `AnvilReader` mis-decoded 1.16+ packing and dropped 1.18+ sections), not a port. The
+  `WorldFileHeader` struct is kept as documentation at
+  `working/reference/WorldFileHeader.h`.
+- **Terrain generator — deleted.** `terrain.rs`, `noise.rs`, `eden_writer.rs` and the
+  `generate_world()` WASM export were unreachable from the shipped app (the Generate tab
+  was removed from the UI in `15143c4`, and `App.tsx` never called it). The repo is now
+  purely a converter with no `.eden` writer.
 
 ## Sample data
 
+### `TESTERS/` — the real-world corpus (gitignored)
+
+Four real worlds covering every format × container the converter supports. **Not committed**
+(280 MB, one member inflating to 3.97 GB), so `converter/tests/testers.rs` skips green when
+they are absent. Point `EDENTOMC_TESTERS` elsewhere to relocate them; run the three heavy
+ones with `cargo test --release -- --ignored`.
+
+| File | Container | Version | Bands | Columns | Size |
+|---|---|---:|---:|---:|---|
+| `a-BlockmapWIP-Legacy64z.eden` | raw | 4 | 4 | 39 | 1.3 MB |
+| `AJ-Legacy64z.eden.zip` | zip | 4 | 4 | 2376 | 467 KB → 78 MB |
+| `Diane-NewDawn256z.eden` | raw | 5 | 16 | 2128 | 279 MB |
+| `quarry-NewFormat256z.zip` | zip | 5 | 16 | 30311 | 15.8 MB → **3.97 GB** |
+
+All four have their lowest column offset at exactly **192** — independent confirmation of
+the header size. `quarry`'s `directory_offset` is 3,971,350,720, above `i32::MAX`: keep that
+field `u64` end to end.
+
+### Committed fixtures
+
 - `broken-terrain-535608.eden` (1.0 MB) — a game re-save of a generated `TerrainGen` world:
   31 sparse columns of an 8×4 grid, a 200-slot creature block, `version = 4` at byte 92,
-  and degenerate content (uniform stone in z 0–15 and 32–47, air elsewhere). Useful as a
-  parse fixture; also the best available evidence that generated worlds don't survive a
-  round-trip through the game.
-- `~/eden-world-editor/TEST WORLDS/AJ.eden.zip` — a real 74 MB game world (2,376 chunks,
-  legacy 64z, version 4). Good end-to-end fixture.
+  and degenerate content (uniform stone in z 0–15 and 32–47, air elsewhere). **Keep it** —
+  along with the synthetic fixtures in `converter/tests/fixtures.rs` it is the only real
+  coverage CI ever executes, since `TESTERS/` is not committed.
 
 ## Reference: `~/eden-world-editor` (VuencEdit)
 

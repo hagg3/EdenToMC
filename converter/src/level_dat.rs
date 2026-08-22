@@ -1,4 +1,4 @@
-use crate::nbt::{NbtBuf, zlib_compress};
+use crate::nbt::NbtBuf;
 
 /// Generate a minimal level.dat for Minecraft 1.12.2 (DataVersion 1343).
 pub fn build_level_dat(world_name: &str, seed: i32, spawn_x: i32, spawn_y: i32, spawn_z: i32) -> Vec<u8> {

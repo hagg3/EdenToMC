@@ -6,7 +6,12 @@ import { BlockMapping } from "./types";
 type Phase = "idle" | "converting" | "done" | "error";
 
 type WasmModule = {
-  convert: (bytes: Uint8Array, mapping?: string | null) => Uint8Array<ArrayBufferLike>;
+  convert: (
+    bytes: Uint8Array,
+    mapping?: string | null,
+    vanillaTerrain?: boolean | null,
+    fullBright?: boolean | null,
+  ) => Uint8Array<ArrayBufferLike>;
 };
 
 export default function App() {
@@ -20,6 +25,8 @@ export default function App() {
   const [zipBlob, setZipBlob] = useState<Blob | null>(null);
   const [mapping, setMapping] = useState<BlockMapping | null>(null);
   const [showMapping, setShowMapping] = useState(false);
+  const [vanillaTerrain, setVanillaTerrain] = useState(false);
+  const [fullBright, setFullBright] = useState(true);
 
   useEffect(() => {
     import("./wasm/eden_converter.js").then(async (mod) => {
@@ -76,7 +83,7 @@ export default function App() {
     try {
       const bytes = fileBytes;
       await new Promise(r => setTimeout(r, 0));
-      const result = wasmRef.current.convert(bytes, JSON.stringify(mapping));
+      const result = wasmRef.current.convert(bytes, JSON.stringify(mapping), vanillaTerrain, fullBright);
       const blob = new Blob([new Uint8Array(result)], { type: "application/zip" });
       setZipBlob(blob); setPhase("done");
       setStatus(`Done! ${(blob.size / 1024).toFixed(1)} KB zip ready.`);
@@ -110,6 +117,27 @@ export default function App() {
         )}
 
         <DropZone onFile={handleFile} disabled={!wasmReady || phase === "converting"} />
+
+        <div style={{ marginTop: 16, display: "flex", flexDirection: "column", gap: 6, fontSize: 13, color: "#94a3b8" }}>
+          <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+            <input
+              type="checkbox"
+              checked={vanillaTerrain}
+              onChange={e => setVanillaTerrain(e.target.checked)}
+              disabled={phase === "converting"}
+            />
+            Fill empty chunks with vanilla Minecraft terrain (default: void)
+          </label>
+          <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+            <input
+              type="checkbox"
+              checked={fullBright}
+              onChange={e => setFullBright(e.target.checked)}
+              disabled={phase === "converting"}
+            />
+            Fully lit caves and interiors (uncheck to relight on load — slower first load, correct lighting)
+          </label>
+        </div>
 
         {file && (
           <div style={{ marginTop: 20, display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>

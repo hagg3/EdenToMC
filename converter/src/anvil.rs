@@ -54,16 +54,23 @@ impl RegionBuf {
 }
 
 /// Build a chunk NBT payload (uncompressed).
-fn build_chunk_nbt(chunk_x: i32, chunk_z: i32, sections: &[(u8, Vec<u8>, Vec<u8>)]) -> Vec<u8> {
+///
+/// `full_bright`: when true (default, matches the pre-Phase-5 behaviour), every section
+/// carries `SkyLight` hard-set to `0xFF` and `LightPopulated: 1`, so caves and interiors
+/// are unrealistically lit but the chunk never needs relighting. When false,
+/// `LightPopulated: 0` and no light arrays are written — Minecraft relights on load
+/// (slower first load, correct result).
+fn build_chunk_nbt(chunk_x: i32, chunk_z: i32, sections: &[(u8, Vec<u8>, Vec<u8>)], full_bright: bool) -> Vec<u8> {
     let mut buf = NbtBuf::new();
     buf.begin_compound(""); // root unnamed
+    buf.int("DataVersion", 1343); // 1.12.2 — lets MC >=1.13 use the 1343→current DFU path
     buf.begin_compound("Level");
     buf.int("xPos", chunk_x);
     buf.int("zPos", chunk_z);
     buf.long("LastUpdate", 0);
     buf.long("InhabitedTime", 0);
     buf.byte("TerrainPopulated", 1);
-    buf.byte("LightPopulated", 1);
+    buf.byte("LightPopulated", if full_bright { 1 } else { 0 });
     buf.byte_array("Biomes", &[1u8; 256]); // plains everywhere
 
     // HeightMap: topmost non-air Y+1 per (x,z)
@@ -93,8 +100,10 @@ fn build_chunk_nbt(chunk_x: i32, chunk_z: i32, sections: &[(u8, Vec<u8>, Vec<u8>
         buf.byte("Y", *sec_y as i8);
         buf.byte_array("Blocks", blks);
         buf.byte_array("Data", data);
-        buf.byte_array("SkyLight", &[0xFFu8; 2048]);
-        buf.byte_array("BlockLight", &[0x00u8; 2048]);
+        if full_bright {
+            buf.byte_array("SkyLight", &[0xFFu8; 2048]);
+            buf.byte_array("BlockLight", &[0x00u8; 2048]);
+        }
         buf.end_list_compound_element();
     }
 
@@ -114,14 +123,16 @@ fn chunk_local(c: i32) -> usize {
 pub struct AnvilArchive {
     /// region (rx, rz) → RegionBuf
     regions: HashMap<(i32, i32), RegionBuf>,
+    full_bright: bool,
 }
 
 impl Default for AnvilArchive {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self { Self::new(true) }
 }
 
 impl AnvilArchive {
-    pub fn new() -> Self { Self { regions: HashMap::new() } }
+    /// `full_bright`: see [`build_chunk_nbt`].
+    pub fn new(full_bright: bool) -> Self { Self { regions: HashMap::new(), full_bright } }
 
     pub fn write_chunk(
         &mut self,
@@ -134,7 +145,7 @@ impl AnvilArchive {
         let rz = chunk_to_region(chunk_z);
         let lx = chunk_local(chunk_x);
         let lz = chunk_local(chunk_z);
-        let nbt = build_chunk_nbt(chunk_x, chunk_z, &sections);
+        let nbt = build_chunk_nbt(chunk_x, chunk_z, &sections, self.full_bright);
         self.regions
             .entry((rx, rz))
             .or_insert_with(RegionBuf::new)

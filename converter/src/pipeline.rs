@@ -39,6 +39,26 @@ pub struct ConversionReport {
     pub player_chunk_z: i32,
 }
 
+/// User-facing conversion choices, both already judged in `AUDIT-2026-08-22.md` §2.4/§2.6:
+/// defaults match what a converted-and-loaded world should look like, with the pre-Phase-5
+/// behaviour kept as an opt-in.
+#[derive(Clone, Copy, Debug)]
+pub struct ConvertOptions {
+    /// `false` (default): void/superflat, so absent Eden chunks stay empty instead of
+    /// vanilla overworld terrain. `true`: the old `generatorName: "default"` behaviour.
+    pub vanilla_terrain: bool,
+    /// `true` (default, pre-Phase-5 behaviour): every section is hard-lit (`SkyLight`
+    /// 0xFF), so caves need no relight but are unrealistically bright. `false`: no light
+    /// arrays, `LightPopulated: 0` — Minecraft relights on load.
+    pub full_bright: bool,
+}
+
+impl Default for ConvertOptions {
+    fn default() -> Self {
+        ConvertOptions { vanilla_terrain: false, full_bright: true }
+    }
+}
+
 /// Consumes converted columns and produces the files of a playable world.
 pub trait WorldWriter {
     /// Write one column at *output* chunk coordinates. Returns the number of sections
@@ -55,13 +75,15 @@ pub trait WorldWriter {
 pub struct Anvil112 {
     archive: AnvilArchive,
     mapping: BlockMapping,
+    options: ConvertOptions,
 }
 
 impl Anvil112 {
-    pub fn new(mapping: BlockMapping) -> Self {
+    pub fn new(mapping: BlockMapping, options: ConvertOptions) -> Self {
         Anvil112 {
-            archive: AnvilArchive::new(),
+            archive: AnvilArchive::new(options.full_bright),
             mapping,
+            options,
         }
     }
 }
@@ -110,12 +132,20 @@ impl WorldWriter for Anvil112 {
     }
 
     fn into_files(self, info: &WorldInfo) -> Result<Vec<(String, Vec<u8>)>, String> {
+        // `home`, not `pos` — `pos` is the player's last position, `home` is spawn
+        // (CLAUDE.md "Known output-side gaps"). Middle component is height, which is not
+        // recentred (only chunk X/Z are); X/Z go through the same recentre as every block
+        // in the world, or spawn would land outside the converted terrain.
+        let (player_chunk_x, player_chunk_z) = info.player_chunk();
+        let spawn_x = info.header.home_x as i32 - player_chunk_x * 16;
+        let spawn_z = info.header.home_z as i32 - player_chunk_z * 16;
         let level_dat = crate::level_dat::build_level_dat(
             &info.header.name,
             info.header.seed,
-            0, // spawn X — the world is recentred on the player column
-            info.header.player_y as i32,
-            0, // spawn Z
+            spawn_x,
+            info.header.home_y as i32,
+            spawn_z,
+            self.options.vanilla_terrain,
         );
         let mut files = vec![("level.dat".to_string(), level_dat)];
         files.extend(self.archive.into_files());
@@ -163,8 +193,9 @@ pub fn convert_columns<S: ColumnSource + ?Sized, W: WorldWriter>(
 pub fn convert_source<S: ColumnSource + ?Sized>(
     src: &mut S,
     mapping: BlockMapping,
+    options: ConvertOptions,
 ) -> Result<(Vec<u8>, ConversionReport), String> {
-    let mut writer = Anvil112::new(mapping);
+    let mut writer = Anvil112::new(mapping, options);
     let report = convert_columns(src, &mut writer)?;
     let files = writer.into_files(src.info())?;
     Ok((package_zip(files)?, report))
@@ -178,14 +209,19 @@ pub fn package_zip(files: Vec<(String, Vec<u8>)>) -> Result<Vec<u8>, String> {
         let options = zip::write::FileOptions::default()
             .compression_method(zip::CompressionMethod::Deflated);
 
-        for (name, bytes) in files {
+        // Hoisted out of the per-file loop (was: one `add_directory` call per region
+        // file, so every output ZIP had a duplicate `region/` entry — some strict
+        // unzippers reject that).
+        let mut dirs_added: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for (name, _) in &files {
             if let Some((dir, _)) = name.rsplit_once('/') {
-                // Best-effort: a duplicate directory entry is harmless, and every
-                // Minecraft launcher and unzip tool tolerates it. (Emitting one per
-                // region file is what the three old pipelines did; deduplicating it is
-                // Phase 8 polish, and would change the output ZIP's entry list.)
-                let _ = zip.add_directory(format!("{dir}/"), options);
+                if dirs_added.insert(dir.to_string()) {
+                    zip.add_directory(format!("{dir}/"), options).map_err(|e| e.to_string())?;
+                }
             }
+        }
+
+        for (name, bytes) in files {
             zip.start_file(&name, options).map_err(|e| e.to_string())?;
             zip.write_all(&bytes).map_err(|e| e.to_string())?;
         }

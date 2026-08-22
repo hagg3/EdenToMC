@@ -22,6 +22,7 @@ mod golden;
 
 use eden_converter::source::{ColumnSource, SliceSource};
 use eden_converter::{convert, convert_with_report};
+use eden_converter::pipeline::ConvertOptions;
 use golden::hash_output_zip;
 use std::path::PathBuf;
 
@@ -118,7 +119,7 @@ fn aj_zip_header_is_version_4() {
 #[ignore = "78 MB inflated + full conversion — run with `cargo test --release -- --ignored`"]
 fn aj_zip_converts_to_a_world() {
     let Some(zip_bytes) = tester("AJ-Legacy64z.eden.zip") else { return };
-    let out = convert(&zip_bytes, None).expect("AJ.eden should convert via the ZIP path");
+    let out = convert(&zip_bytes, None, None, None).expect("AJ.eden should convert via the ZIP path");
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&out[..])).expect("output zip");
     let names: Vec<String> = (0..archive.len())
         .map(|i| archive.by_index(i).unwrap().name().to_string())
@@ -152,7 +153,7 @@ fn quarry_zip_detects_256z_via_the_creature_gap() {
     // block) at 256z and 122 304 at 64z, so only the 256z candidate is a whole number of
     // creature slots.
     let Some(zip_bytes) = tester("quarry-NewFormat256z.zip") else { return };
-    let (out, report) = convert_with_report(&zip_bytes, None).expect("quarry should convert");
+    let (out, report) = convert_with_report(&zip_bytes, None, ConvertOptions::default()).expect("quarry should convert");
 
     assert_eq!(report.chunks_per_column, 16, "quarry is a 16-band world");
     assert_eq!(report.chunk_size_rule, "version-field", "version 5 decides first");
@@ -176,7 +177,7 @@ fn quarry_zip_detects_256z_via_the_creature_gap() {
 fn quarry_creature_gap_stands_alone_with_version_zeroed() {
     let Some(zip_bytes) = tester("quarry-NewFormat256z.zip") else { return };
     let patched = rezip_with_version(&zip_bytes, 0);
-    let (_out, report) = convert_with_report(&patched, None).expect("quarry should convert");
+    let (_out, report) = convert_with_report(&patched, None, ConvertOptions::default()).expect("quarry should convert");
 
     assert_eq!(report.version, 0);
     assert_eq!(report.chunks_per_column, 16, "creature-gap alone must find 16 bands");
@@ -274,24 +275,28 @@ fn max_sections_in_first_region(world_zip: &[u8]) -> usize {
 #[test]
 fn golden_blockmap_wip() {
     let Some(data) = tester("a-BlockmapWIP-Legacy64z.eden") else { return };
-    let out = convert(&data, None).expect("BlockmapWIP should convert");
-    assert_eq!(hash_output_zip(&out), 0xf255f3fd1dd7cf53, "golden output changed for a-BlockmapWIP-Legacy64z.eden");
+    let out = convert(&data, None, None, None).expect("BlockmapWIP should convert");
+    // Golden hash moved in Phase 5: chunk-level DataVersion, spawn from `home`, void
+    // generator by default, hoisted region/ directory entry.
+    assert_eq!(hash_output_zip(&out), 0x17f58de84d0bdd7d, "golden output changed for a-BlockmapWIP-Legacy64z.eden");
 }
 
 #[test]
 #[ignore = "78 MB inflated — run with `cargo test --release -- --ignored`"]
 fn golden_aj_zip() {
     let Some(data) = tester("AJ-Legacy64z.eden.zip") else { return };
-    let out = convert(&data, None).expect("AJ should convert");
-    assert_eq!(hash_output_zip(&out), 0x2fc14c081774da73, "golden output changed for AJ-Legacy64z.eden.zip");
+    let out = convert(&data, None, None, None).expect("AJ should convert");
+    // Golden hash moved in Phase 5 — see golden_blockmap_wip.
+    assert_eq!(hash_output_zip(&out), 0x6fb6ba39e839d98e, "golden output changed for AJ-Legacy64z.eden.zip");
 }
 
 #[test]
 #[ignore = "279 MB world — run with `cargo test --release -- --ignored`"]
 fn golden_diane() {
     let Some(data) = tester("Diane-NewDawn256z.eden") else { return };
-    let out = convert(&data, None).expect("Diane should convert");
-    assert_eq!(hash_output_zip(&out), 0xaaeaacea0092ff61, "golden output changed for Diane-NewDawn256z.eden");
+    let out = convert(&data, None, None, None).expect("Diane should convert");
+    // Golden hash moved in Phase 5 — see golden_blockmap_wip.
+    assert_eq!(hash_output_zip(&out), 0xb6ccaf856596aca0, "golden output changed for Diane-NewDawn256z.eden");
 }
 
 #[test]
@@ -300,6 +305,7 @@ fn golden_quarry() {
     // Re-pinned in Phase 4: this world now converts as 16 bands instead of 4, so its
     // hash moved. It is the only one of the four that changed.
     let Some(data) = tester("quarry-NewFormat256z.zip") else { return };
-    let out = convert(&data, None).expect("quarry should convert");
-    assert_eq!(hash_output_zip(&out), 0x0b86f9bee3edc9e2, "golden output changed for quarry-NewFormat256z.zip");
+    let out = convert(&data, None, None, None).expect("quarry should convert");
+    // Golden hash moved in Phase 5 — see golden_blockmap_wip.
+    assert_eq!(hash_output_zip(&out), 0xc0857ce532bde5aa, "golden output changed for quarry-NewFormat256z.zip");
 }

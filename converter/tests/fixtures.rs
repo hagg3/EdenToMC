@@ -77,7 +77,8 @@ pub struct FixtureWorld {
     name: String,
     version: i32,
     chunk_size: ChunkSize,
-    pos: (f32, f32, f32), // (x, height, z) per CLAUDE.md axis convention
+    pos: (f32, f32, f32),  // (x, height, z) per CLAUDE.md axis convention
+    home: (f32, f32, f32), // same layout as pos
     columns: Vec<Column>,
     creature_slots: usize,
     sign_rows: usize,
@@ -98,6 +99,7 @@ impl FixtureWorld {
             version: 4,
             chunk_size: ChunkSize::Legacy64z,
             pos: (0.0, 64.0, 0.0),
+            home: (0.0, 64.0, 0.0),
             columns: Vec::new(),
             creature_slots: 0,
             sign_rows: 0,
@@ -127,6 +129,11 @@ impl FixtureWorld {
 
     pub fn pos(mut self, x: f32, height: f32, z: f32) -> Self {
         self.pos = (x, height, z);
+        self
+    }
+
+    pub fn home(mut self, x: f32, height: f32, z: f32) -> Self {
+        self.home = (x, height, z);
         self
     }
 
@@ -175,7 +182,10 @@ impl FixtureWorld {
         out[4..8].copy_from_slice(&self.pos.0.to_le_bytes());
         out[8..12].copy_from_slice(&self.pos.1.to_le_bytes());
         out[12..16].copy_from_slice(&self.pos.2.to_le_bytes());
-        // home (16..28) left as zero; yaw (28..32) left as zero.
+        out[16..20].copy_from_slice(&self.home.0.to_le_bytes());
+        out[20..24].copy_from_slice(&self.home.1.to_le_bytes());
+        out[24..28].copy_from_slice(&self.home.2.to_le_bytes());
+        // yaw (28..32) left as zero.
         // directory_offset (32..40) patched in below once we know the layout.
         let name_bytes = self.name.as_bytes();
         let n = name_bytes.len().min(50);

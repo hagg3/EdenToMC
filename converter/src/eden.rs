@@ -41,6 +41,11 @@ pub struct EdenHeader {
     pub player_x: f32,
     pub player_y: f32,
     pub player_z: f32,
+    /// Home/spawn position, same `(x, height, z)` layout as `pos`. This — not `pos` — is
+    /// the right source for `level.dat`'s spawn point (CLAUDE.md "Known output-side gaps").
+    pub home_x: f32,
+    pub home_y: f32,
+    pub home_z: f32,
     pub name: String,
     pub directory_offset: u64,
     /// File format version: ≤4 = 64-block height (4 bands), 5+ = 256-block height (16).
@@ -60,6 +65,9 @@ impl EdenHeader {
             player_x: f32::from_le_bytes(hdr[4..8].try_into().unwrap()),
             player_y: f32::from_le_bytes(hdr[8..12].try_into().unwrap()),
             player_z: f32::from_le_bytes(hdr[12..16].try_into().unwrap()),
+            home_x: f32::from_le_bytes(hdr[16..20].try_into().unwrap()),
+            home_y: f32::from_le_bytes(hdr[20..24].try_into().unwrap()),
+            home_z: f32::from_le_bytes(hdr[24..28].try_into().unwrap()),
             name: String::from_utf8_lossy(&name_bytes[..name_end]).into_owned(),
             // The field really is 64-bit: `quarry`'s directory_offset is 3,971,350,720,
             // above i32::MAX. There is no u32 fallback — it could only mis-fire.

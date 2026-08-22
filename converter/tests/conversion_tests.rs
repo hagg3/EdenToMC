@@ -39,11 +39,12 @@ fn level_dat_decodes_and_has_expected_fields() {
         .version(4)
         .chunk_size(ChunkSize::Legacy64z)
         .pos(0.0, 70.0, 0.0)
+        .home(5.0, 80.0, -3.0)
         .column(0, 0, flat_column(2))
         .column(1, 0, flat_column(3))
         .build();
 
-    let zip = convert(&data, None).expect("conversion should succeed");
+    let zip = convert(&data, None, None, None).expect("conversion should succeed");
     let level_dat_gz = read_zip_entry(&zip, "level.dat");
 
     let mut decoder = flate2::read::GzDecoder::new(&level_dat_gz[..]);
@@ -51,10 +52,12 @@ fn level_dat_decodes_and_has_expected_fields() {
     decoder.read_to_end(&mut nbt).expect("level.dat should be valid gzip");
 
     assert_eq!(find_be_i32(&nbt, 3, "DataVersion"), Some(1343));
-    // Spawn is recentred to (0, player_y, 0); player_y here is 70.
-    assert_eq!(find_be_i32(&nbt, 3, "SpawnX"), Some(0));
-    assert_eq!(find_be_i32(&nbt, 3, "SpawnY"), Some(70));
-    assert_eq!(find_be_i32(&nbt, 3, "SpawnZ"), Some(0));
+    // Spawn comes from `home`, not `pos` (CLAUDE.md "Known output-side gaps"). X/Z are
+    // recentred the same way every block in the world is — player is at chunk (0, 0)
+    // here, so the recentre is a no-op and spawn X/Z equal home X/Z, truncated to blocks.
+    assert_eq!(find_be_i32(&nbt, 3, "SpawnX"), Some(5));
+    assert_eq!(find_be_i32(&nbt, 3, "SpawnY"), Some(80));
+    assert_eq!(find_be_i32(&nbt, 3, "SpawnZ"), Some(-3));
 }
 
 // ── region output ────────────────────────────────────────────────────────────
@@ -71,7 +74,7 @@ fn legacy_64z_multi_produces_expected_regions() {
         .creature_block(200)
         .build();
 
-    let zip = convert(&data, None).expect("conversion should succeed");
+    let zip = convert(&data, None, None, None).expect("conversion should succeed");
     let regions = region_files(&zip);
 
     // All three columns are within chunk (0,0)'s region after recentring on the
@@ -89,7 +92,7 @@ fn new_dawn_256z_produces_regions() {
         .column(1, 0, flat_column(4))
         .build();
 
-    let zip = convert(&data, None).expect("conversion should succeed");
+    let zip = convert(&data, None, None, None).expect("conversion should succeed");
     assert_eq!(region_files(&zip), vec!["region/r.0.0.mca".to_string()]);
 }
 
@@ -105,7 +108,7 @@ fn legacy_single_chunk_produces_a_region() {
         .column(0, 0, flat_column(2))
         .build();
 
-    let zip = convert(&data, None).expect("conversion should succeed");
+    let zip = convert(&data, None, None, None).expect("conversion should succeed");
     assert_eq!(
         region_files(&zip),
         vec!["region/r.0.0.mca".to_string()],
@@ -130,8 +133,10 @@ fn golden_legacy_64z_multi() {
         .column(0, 1, flat_column(8))
         .creature_block(200)
         .build();
-    let zip = convert(&data, None).expect("conversion should succeed");
-    assert_eq!(hash_output_zip(&zip), 0x169be3001858830b, "golden output changed for legacy_64z_multi");
+    let zip = convert(&data, None, None, None).expect("conversion should succeed");
+    // Golden hash moved in Phase 5: chunk-level DataVersion, spawn from `home`, void
+    // generator by default, hoisted region/ directory entry (CLAUDE.md Phase 5).
+    assert_eq!(hash_output_zip(&zip), 0xc6873aaa591fcc7, "golden output changed for legacy_64z_multi");
 }
 
 #[test]
@@ -143,16 +148,18 @@ fn golden_new_dawn_256z() {
         .column(0, 0, flat_column(2))
         .column(1, 0, flat_column(4))
         .build();
-    let zip = convert(&data, None).expect("conversion should succeed");
-    assert_eq!(hash_output_zip(&zip), 0xb9f1e639bee6ee3a, "golden output changed for new_dawn_256z");
+    let zip = convert(&data, None, None, None).expect("conversion should succeed");
+    // Golden hash moved in Phase 5 — see golden_legacy_64z_multi.
+    assert_eq!(hash_output_zip(&zip), 0xfafd39b6f4da34a4, "golden output changed for new_dawn_256z");
 }
 
 #[test]
 fn golden_broken_terrain() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../broken-terrain-535608.eden");
     let data = std::fs::read(path).expect("broken-terrain-535608.eden should be present in repo root");
-    let zip = convert(&data, None).expect("conversion should succeed");
-    assert_eq!(hash_output_zip(&zip), 0xe54c5bedf4885a8b, "golden output changed for broken-terrain-535608.eden");
+    let zip = convert(&data, None, None, None).expect("conversion should succeed");
+    // Golden hash moved in Phase 5 — see golden_legacy_64z_multi.
+    assert_eq!(hash_output_zip(&zip), 0xcd930e29ea338827, "golden output changed for broken-terrain-535608.eden");
 }
 
 // ── cross-path drift ─────────────────────────────────────────────────────────
@@ -164,11 +171,11 @@ fn golden_broken_terrain() {
 // test that should have existed before they were ever copied.
 
 fn assert_all_paths_agree(eden_bytes: &[u8], label: &str) {
-    let raw = convert(eden_bytes, None).unwrap_or_else(|e| panic!("{label}: raw path failed: {e:?}"));
+    let raw = convert(eden_bytes, None, None, None).unwrap_or_else(|e| panic!("{label}: raw path failed: {e:?}"));
     let zipped = zip_wrap(eden_bytes, "world.eden");
-    let zip_out = convert(&zipped, None).unwrap_or_else(|e| panic!("{label}: ZIP path failed: {e:?}"));
+    let zip_out = convert(&zipped, None, None, None).unwrap_or_else(|e| panic!("{label}: ZIP path failed: {e:?}"));
     let gzipped = gz_wrap(eden_bytes);
-    let gz_out = convert(&gzipped, None).unwrap_or_else(|e| panic!("{label}: gzip path failed: {e:?}"));
+    let gz_out = convert(&gzipped, None, None, None).unwrap_or_else(|e| panic!("{label}: gzip path failed: {e:?}"));
 
     let (h_raw, h_zip, h_gz) = (
         hash_output_zip(&raw),

@@ -191,15 +191,28 @@ Minecraft's 16 dye colours — is identical in every Minecraft version, so a new
 buys nothing. 1.12 worlds auto-upgrade through DataFixerUpper to every later release.
 Full comparison of the four options: `AUDIT-2026-08-22.md` §4.
 
-Known output-side gaps (all detailed in the audit):
-- `generatorName: "default"` means **absent chunks are filled with vanilla terrain**. Real
-  Eden worlds are sparse, so a converted world is Eden content embedded in random
-  Minecraft landscape. A void/superflat generator should be the default.
-- Chunk NBT has no `DataVersion` (only `level.dat` does).
-- `SkyLight` is hard-set to `0xFF` everywhere — every cave is fully lit.
-- Spawn mixes two sources: X/Z are hardcoded to 0, Y comes from `pos`. `home` is the right
-  source for all three.
-- The output ZIP emits a duplicate `region/` directory entry per region file.
+✅ **Fixed in Phase 5 (2026-08-22).** Formerly "known output-side gaps" (audit §2.4–2.7,
+§5.6, §5.12), all single-site fixes threaded through a new `pipeline::ConvertOptions`
+(`vanilla_terrain`, `full_bright`), defaults chosen and opt-ins kept for the old behaviour:
+- `generatorName` defaults to `"flat"` / void (`"3;minecraft:air;1;"`) instead of
+  `"default"`, so absent chunks stay empty instead of filling with vanilla overworld
+  terrain. `vanilla_terrain: true` restores the old behaviour.
+- Chunk NBT root now carries `DataVersion: 1343`, alongside `level.dat`'s.
+- `SkyLight`/`LightPopulated` stay hard-lit by default (`full_bright: true`); setting it
+  `false` omits the light arrays and sets `LightPopulated: 0` so Minecraft relights on
+  load.
+- Spawn now comes entirely from `home` (bytes 16–27), not a mix of `pos.y` and a
+  hardcoded X/Z=0 — and `home`'s X/Z go through the same player-chunk recentre as every
+  block in the world (`pipeline::Anvil112::into_files`), or spawn lands outside the
+  converted terrain.
+- `package_zip` hoists `add_directory("region/")` out of the per-file loop — one entry,
+  not one per region file.
+- NBT strings are sanitised (`nbt::sanitize_nbt_string`) to drop NUL and non-BMP
+  characters before being written, since NBT is Modified UTF-8 and `str::len()` isn't a
+  byte-accurate proxy for it otherwise.
+
+Not done in this phase: an in-game load test in real Minecraft (audit's stated gate) —
+verify before relying on the void generator or the spawn fix on a real save.
 
 ## Key invariants and gotchas
 

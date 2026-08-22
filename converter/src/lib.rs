@@ -18,14 +18,28 @@ pub mod nbt;
 pub mod pipeline;
 pub mod source;
 
-use pipeline::{convert_source, ConversionReport};
+use pipeline::{convert_source, ConversionReport, ConvertOptions};
 use source::{GzOpener, SliceSource, StreamSource, ZipOpener};
 use wasm_bindgen::prelude::*;
 
 /// Convert a `.eden` world to a Minecraft world ZIP.
+///
+/// `vanilla_terrain`: fill chunks absent from the Eden world with vanilla overworld
+/// terrain instead of leaving them void. Default (`None`/`false`): void.
+/// `full_bright`: keep every section fully lit instead of letting Minecraft relight on
+/// load. Default (`None`/`true`): fully lit, matching pre-Phase-5 behaviour.
 #[wasm_bindgen]
-pub fn convert(eden_bytes: &[u8], mapping_json: Option<String>) -> Result<Vec<u8>, JsValue> {
-    convert_with_report(eden_bytes, mapping_json.as_deref())
+pub fn convert(
+    eden_bytes: &[u8],
+    mapping_json: Option<String>,
+    vanilla_terrain: Option<bool>,
+    full_bright: Option<bool>,
+) -> Result<Vec<u8>, JsValue> {
+    let options = ConvertOptions {
+        vanilla_terrain: vanilla_terrain.unwrap_or(false),
+        full_bright: full_bright.unwrap_or(true),
+    };
+    convert_with_report(eden_bytes, mapping_json.as_deref(), options)
         .map(|(zip, _report)| zip)
         .map_err(|e| JsValue::from_str(&e))
 }
@@ -35,6 +49,7 @@ pub fn convert(eden_bytes: &[u8], mapping_json: Option<String>) -> Result<Vec<u8
 pub fn convert_with_report(
     eden_bytes: &[u8],
     mapping_json: Option<&str>,
+    options: ConvertOptions,
 ) -> Result<(Vec<u8>, ConversionReport), String> {
     let mapping = match mapping_json {
         Some(json) => block_map::mapping_from_json(json)?,
@@ -44,7 +59,7 @@ pub fn convert_with_report(
     // gzip-compressed world (1F 8B magic).
     if eden_bytes.len() >= 2 && eden_bytes[0] == 0x1F && eden_bytes[1] == 0x8B {
         let mut src = StreamSource::open(GzOpener { bytes: eden_bytes })?;
-        return convert_source(&mut src, mapping);
+        return convert_source(&mut src, mapping, options);
     }
 
     // ZIP archive. Detected with the zip crate's own parser (reads the EOCD from the end
@@ -55,7 +70,7 @@ pub fn convert_with_report(
     };
     if is_zip {
         let mut src = StreamSource::open(ZipOpener { bytes: eden_bytes })?;
-        return convert_source(&mut src, mapping);
+        return convert_source(&mut src, mapping, options);
     }
 
     let mut src = SliceSource::new(eden_bytes).map_err(|e| {
@@ -69,7 +84,7 @@ pub fn convert_with_report(
             .join(" ");
         format!("{e} [file header: {hex}]")
     })?;
-    convert_source(&mut src, mapping)
+    convert_source(&mut src, mapping, options)
 }
 
 /// Return the default block mapping as JSON (for the web UI to display).

@@ -1,7 +1,19 @@
 use crate::nbt::NbtBuf;
 
 /// Generate a minimal level.dat for Minecraft 1.12.2 (DataVersion 1343).
-pub fn build_level_dat(world_name: &str, seed: i32, spawn_x: i32, spawn_y: i32, spawn_z: i32) -> Vec<u8> {
+///
+/// `vanilla_terrain`: real Eden worlds are sparse, so filling absent chunks with the
+/// vanilla overworld generator embeds Eden content in random landscape (CLAUDE.md "Known
+/// output-side gaps"). Default is a void/superflat world; set `true` to opt into the old
+/// `"default"` generator instead.
+pub fn build_level_dat(
+    world_name: &str,
+    seed: i32,
+    spawn_x: i32,
+    spawn_y: i32,
+    spawn_z: i32,
+    vanilla_terrain: bool,
+) -> Vec<u8> {
     let mut buf = NbtBuf::new();
     buf.begin_compound(""); // root unnamed compound
     buf.begin_compound("Data");
@@ -10,8 +22,15 @@ pub fn build_level_dat(world_name: &str, seed: i32, spawn_x: i32, spawn_y: i32, 
     buf.int("version", 19133);    // Anvil
     buf.byte("initialized", 1);
     buf.string("LevelName", world_name);
-    buf.string("generatorName", "default");
-    buf.string("generatorOptions", "");
+    if vanilla_terrain {
+        buf.string("generatorName", "default");
+        buf.string("generatorOptions", "");
+    } else {
+        // Superflat, single air layer, plains biome, no structures — an empty canvas for
+        // the sparse Eden content instead of the vanilla overworld generator.
+        buf.string("generatorName", "flat");
+        buf.string("generatorOptions", "3;minecraft:air;1;");
+    }
     buf.int("generatorVersion", 1);
     buf.long("RandomSeed", seed as i64);
     buf.byte("MapFeatures", 0);

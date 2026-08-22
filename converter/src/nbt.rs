@@ -27,8 +27,9 @@ impl NbtBuf {
     pub fn long(&mut self, name: &str, v: i64) { self.tag_header(4, name); self.be64(v as u64); }
     pub fn string(&mut self, name: &str, v: &str) {
         self.tag_header(8, name);
-        self.be16(v.len() as u16);
-        self.0.extend_from_slice(v.as_bytes());
+        let sanitized = sanitize_nbt_string(v);
+        self.be16(sanitized.len() as u16);
+        self.0.extend_from_slice(sanitized.as_bytes());
     }
     pub fn byte_array(&mut self, name: &str, data: &[u8]) {
         self.tag_header(7, name);
@@ -49,6 +50,15 @@ impl NbtBuf {
     }
     pub fn begin_list_compound_element(&mut self) {}
     pub fn end_list_compound_element(&mut self) { self.u8(0); }
+}
+
+/// NBT strings are Modified UTF-8: U+0000 must not appear as a raw zero byte, and
+/// characters outside the Basic Multilingual Plane are not representable as the plain
+/// 4-byte UTF-8 Rust's `str` would produce. Eden names are ASCII in practice — this just
+/// keeps a stray NUL or astral character (e.g. from a copy-pasted emoji) from producing a
+/// subtly malformed tag instead of silently mis-parsing it.
+fn sanitize_nbt_string(v: &str) -> String {
+    v.chars().filter(|&c| c != '\0' && (c as u32) <= 0xFFFF).collect()
 }
 
 pub fn zlib_compress(data: &[u8]) -> Vec<u8> {

@@ -161,7 +161,7 @@ fn quarry_zip_detects_256z_via_the_creature_gap() {
     assert_eq!(report.rejected_rows, 12, "12 sign rows, one of which min-gap swallowed");
     assert_eq!(report.columns_converted, 30_299);
 
-    let max_sections = max_sections_in_first_region(&out);
+    let max_sections = max_sections_in_any_region(&out);
     assert!(max_sections > 0, "the region decoder itself must find sections");
     assert!(
         max_sections > 4,
@@ -225,38 +225,46 @@ fn rezip_with_version(zip_bytes: &[u8], version: i32) -> Vec<u8> {
     out.into_inner()
 }
 
-/// Decompresses every chunk in the output's first region file and returns the largest
+/// Decompresses every chunk of every region file in the output and returns the largest
 /// number of `Sections` entries seen. Counting occurrences of the `Blocks` tag name is
 /// enough: `anvil.rs` writes exactly one `Blocks` array per emitted section, and a
 /// column can never hold more sections than its band count.
-fn max_sections_in_first_region(world_zip: &[u8]) -> usize {
+///
+/// Scans *all* regions, not just the first: which region file comes first depends on
+/// `AnvilArchive`'s HashMap iteration order, randomized per process, so the old
+/// first-region-only version failed roughly half the time on quarry (whose first region
+/// often holds only sparse edge columns) — a flake that predates Phase 6.
+fn max_sections_in_any_region(world_zip: &[u8]) -> usize {
     use std::io::Read;
 
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(world_zip)).expect("output zip");
-    let region_name = (0..archive.len())
+    let region_names: Vec<String> = (0..archive.len())
         .map(|i| archive.by_index(i).unwrap().name().to_string())
-        .find(|n| n.starts_with("region/") && n.ends_with(".mca"))
-        .expect("output must contain at least one region file");
-
-    let mut mca = Vec::new();
-    archive.by_name(&region_name).unwrap().read_to_end(&mut mca).unwrap();
+        .filter(|n| n.starts_with("region/") && n.ends_with(".mca"))
+        .collect();
+    assert!(!region_names.is_empty(), "output must contain at least one region file");
 
     let mut max = 0usize;
-    for slot in 0..1024usize {
-        let e = &mca[slot * 4..slot * 4 + 4];
-        let sector = u32::from_be_bytes([0, e[0], e[1], e[2]]) as usize;
-        if sector == 0 || e[3] == 0 {
-            continue;
+    for region_name in region_names {
+        let mut mca = Vec::new();
+        archive.by_name(&region_name).unwrap().read_to_end(&mut mca).unwrap();
+
+        for slot in 0..1024usize {
+            let e = &mca[slot * 4..slot * 4 + 4];
+            let sector = u32::from_be_bytes([0, e[0], e[1], e[2]]) as usize;
+            if sector == 0 || e[3] == 0 {
+                continue;
+            }
+            let off = sector * 4096;
+            let len = u32::from_be_bytes(mca[off..off + 4].try_into().unwrap()) as usize;
+            // byte at off+4 is the compression scheme (2 = zlib), payload follows
+            let payload = &mca[off + 5..off + 4 + len];
+            let mut nbt = Vec::new();
+            flate2::read::ZlibDecoder::new(payload)
+                .read_to_end(&mut nbt)
+                .expect("chunk payload should be zlib");
+            max = max.max(nbt.windows(6).filter(|w| *w == b"Blocks").count());
         }
-        let off = sector * 4096;
-        let len = u32::from_be_bytes(mca[off..off + 4].try_into().unwrap()) as usize;
-        // byte at off+4 is the compression scheme (2 = zlib), payload follows
-        let payload = &mca[off + 5..off + 4 + len];
-        let mut nbt = Vec::new();
-        flate2::read::ZlibDecoder::new(payload)
-            .read_to_end(&mut nbt)
-            .expect("chunk payload should be zlib");
-        max = max.max(nbt.windows(6).filter(|w| *w == b"Blocks").count());
     }
     max
 }
@@ -276,9 +284,9 @@ fn max_sections_in_first_region(world_zip: &[u8]) -> usize {
 fn golden_blockmap_wip() {
     let Some(data) = tester("a-BlockmapWIP-Legacy64z.eden") else { return };
     let out = convert(&data, None, None, None).expect("BlockmapWIP should convert");
-    // Golden hash moved in Phase 5: chunk-level DataVersion, spawn from `home`, void
-    // generator by default, hoisted region/ directory entry.
-    assert_eq!(hash_output_zip(&out), 0x17f58de84d0bdd7d, "golden output changed for a-BlockmapWIP-Legacy64z.eden");
+    // Golden hash moved in Phase 6: the block mapping changed (painted natural blocks,
+    // fluid levels, 112–127). Phase 5 moved it before that.
+    assert_eq!(hash_output_zip(&out), 0x68499a06fe88a23c, "golden output changed for a-BlockmapWIP-Legacy64z.eden");
 }
 
 #[test]
@@ -286,8 +294,8 @@ fn golden_blockmap_wip() {
 fn golden_aj_zip() {
     let Some(data) = tester("AJ-Legacy64z.eden.zip") else { return };
     let out = convert(&data, None, None, None).expect("AJ should convert");
-    // Golden hash moved in Phase 5 — see golden_blockmap_wip.
-    assert_eq!(hash_output_zip(&out), 0x6fb6ba39e839d98e, "golden output changed for AJ-Legacy64z.eden.zip");
+    // Golden hash moved in Phase 6 — see golden_blockmap_wip.
+    assert_eq!(hash_output_zip(&out), 0x5c62e8c3404158f9, "golden output changed for AJ-Legacy64z.eden.zip");
 }
 
 #[test]
@@ -295,8 +303,8 @@ fn golden_aj_zip() {
 fn golden_diane() {
     let Some(data) = tester("Diane-NewDawn256z.eden") else { return };
     let out = convert(&data, None, None, None).expect("Diane should convert");
-    // Golden hash moved in Phase 5 — see golden_blockmap_wip.
-    assert_eq!(hash_output_zip(&out), 0xb6ccaf856596aca0, "golden output changed for Diane-NewDawn256z.eden");
+    // Golden hash moved in Phase 6 — see golden_blockmap_wip.
+    assert_eq!(hash_output_zip(&out), 0xef2dd02cb944de4d, "golden output changed for Diane-NewDawn256z.eden");
 }
 
 #[test]
@@ -305,7 +313,27 @@ fn golden_quarry() {
     // Re-pinned in Phase 4: this world now converts as 16 bands instead of 4, so its
     // hash moved. It is the only one of the four that changed.
     let Some(data) = tester("quarry-NewFormat256z.zip") else { return };
-    let out = convert(&data, None, None, None).expect("quarry should convert");
-    // Golden hash moved in Phase 5 — see golden_blockmap_wip.
-    assert_eq!(hash_output_zip(&out), 0xc0857ce532bde5aa, "golden output changed for quarry-NewFormat256z.zip");
+    let (out, report) = convert_with_report(&data, None, ConvertOptions::default())
+        .expect("quarry should convert");
+    // The one world in the corpus written by the 2026-08 game update, so the one that can
+    // exercise the 112–127 donor table ported in Phase 6.
+    assert_eq!(report.unknown_block_types, Vec::new(), "unmapped Eden block types");
+    // Golden hash moved in Phase 6 — see golden_blockmap_wip.
+    assert_eq!(hash_output_zip(&out), 0x8cd6ddbfe09d1928, "golden output changed for quarry-NewFormat256z.zip");
 }
+
+// ── Phase 6: block-map coverage on real worlds ──────────────────────────────
+
+/// The converter should have a mapping for every block type these worlds actually
+/// contain. An entry here means a real, shipping world converts some of its terrain to
+/// stone — which is what `ConversionReport::unknown_block_types` exists to surface.
+#[test]
+fn blockmap_wip_uses_only_mapped_block_types() {
+    let Some(data) = tester("a-BlockmapWIP-Legacy64z.eden") else { return };
+    let (_zip, report) = convert_with_report(&data, None, ConvertOptions::default()).unwrap();
+    assert_eq!(report.unknown_block_types, Vec::new(), "unmapped Eden block types");
+}
+
+// quarry's own block-type coverage is asserted inside `golden_quarry`, not in a test of
+// its own: a second test would inflate the same 3.97 GB world again, in parallel with the
+// first, and the pair is enough to exhaust memory on a laptop.

@@ -14,6 +14,7 @@ pub mod anvil;
 pub mod block_map;
 pub mod eden;
 pub mod level_dat;
+pub mod mc112;
 pub mod nbt;
 pub mod pipeline;
 pub mod source;
@@ -92,4 +93,27 @@ pub fn convert_with_report(
 pub fn default_mapping_json() -> String {
     let m = block_map::default_mapping();
     serde_json::to_string(&m).unwrap_or_default()
+}
+
+/// Migrate a mapping file to the current schema and return it as JSON.
+///
+/// Accepts either schema: the pre-Phase-6 numeric form (`{"id": 67, "meta": 2}`) or the
+/// current named form (`{"name": "minecraft:stone_stairs", "properties": {…}}`). The web
+/// app runs every imported file through this rather than migrating in TypeScript, so
+/// there is exactly one implementation of the migration.
+#[wasm_bindgen]
+pub fn migrate_mapping_json(mapping_json: &str) -> Result<String, JsValue> {
+    let mapping = block_map::mapping_from_json(mapping_json).map_err(|e| JsValue::from_str(&e))?;
+    serde_json::to_string(&mapping).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// Every Minecraft 1.12 block this converter can emit, as JSON `[{"name":…,"id":…}]`.
+/// The web UI's block picker is built from this, so it cannot offer a block the writer
+/// would reject.
+#[wasm_bindgen]
+pub fn known_block_names_json() -> String {
+    let names: Vec<serde_json::Value> = mc112::known_block_names()
+        .map(|(name, id)| serde_json::json!({ "name": name, "id": id }))
+        .collect();
+    serde_json::to_string(&names).unwrap_or_default()
 }

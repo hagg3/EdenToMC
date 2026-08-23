@@ -49,7 +49,8 @@ The committed `web/src/wasm/` bundle is rebuilt by CI on push, but **not** by
 | `eden.rs` | `.eden` format: `EdenHeader::parse`, directory parsing, chunk-size detection, `ColumnBands` |
 | `source.rs` | `ColumnSource`: `SliceSource` (raw) and `StreamSource<O: StreamOpener>` (ZIP, gzip) |
 | `pipeline.rs` | The one conversion loop: `convert_columns`, `WorldWriter`/`Anvil112`, `ConversionReport`, `package_zip` |
-| `block_map.rs` | Eden block type + paint byte → Minecraft 1.12 `{id: u8, meta: u8}` |
+| `block_map.rs` | Eden block type + paint byte → a named block state; `CompiledMapping` flattens the whole mapping for the per-voxel path |
+| `mc112.rs` | `minecraft:*` name + properties ↔ 1.12 `{id, meta}`; also runs backwards, to migrate legacy numeric mapping files |
 | `nbt.rs` | Big-endian NBT writer + zlib helper |
 | `anvil.rs` | Chunk NBT + `.mca` region packing (4 KiB sectors) |
 | `level_dat.rs` | `level.dat` (gzip NBT, `DataVersion` 1343) |
@@ -60,7 +61,7 @@ The committed `web/src/wasm/` bundle is rebuilt by CI on push, but **not** by
 .eden bytes (raw | ZIP | gzip, auto-detected by magic/EOCD)
   → source::{SliceSource | StreamSource}
        header (192 B) → chunk directory → chunk-size detection (4 vs 16 bands)
-  → pipeline::convert_columns — per column, per band: block_map::resolve(type, paint)
+  → pipeline::convert_columns — per column, per band: CompiledMapping::lookup(type, paint)
   → pipeline::Anvil112 — sections (Blocks[4096] + Data[2048] nibbles), r.<rx>.<rz>.mca, level.dat
   → pipeline::package_zip
 ```
@@ -177,11 +178,14 @@ terrain.
 `8` grass, `13` brick, `14` slate, `15` ice, `19` cloud, `20` water, `21` fence, `23` lava,
 `24–39` ramps (4 families × S/W/N/E), `40–55` wedges, `56` shingles, `57` neon, `58` glass,
 `59–61` water ¾/½/¼, `62–64` lava ¾/½/¼, `66–70` doors, `71` golden cube, `72` lightbox,
-`73` flower, `74` steel, `75–79` portals, `82–111` expansion pack.
-Full legacy list in `converter/src/block_map.rs`.
+`73` flower, `74` steel, `75–79` portals, `82–111` expansion pack,
+`112–127` the 2026-08 game update's blocks. Full list in `converter/src/block_map.rs`.
 
-⚠️ **`112–127` (2026-08 game update) are unmapped** and fall through to stone.
-`~/eden-world-editor/DOCUMENTATION/03-blocks-and-colors.md` has the donor table to port.
+✅ **`112–127` mapped in Phase 6.** Their real names are unknown (the reference game source
+stops at 111), so each reuses its donor block's mapping exactly, per VuencEdit's donor table
+in `~/eden-world-editor/DOCUMENTATION/03-blocks-and-colors.md`. Before Phase 6 all 16 fell
+through to stone. Any type the mapping does not cover still converts to stone — but is now
+counted into `ConversionReport::unknown_block_types` rather than being silent.
 
 ## Minecraft output — 1.12 is the intended target and should stay
 
@@ -214,6 +218,52 @@ Full comparison of the four options: `AUDIT-2026-08-22.md` §4.
 Not done in this phase: an in-game load test in real Minecraft (audit's stated gate) —
 verify before relying on the void generator or the spawn fix on a real save.
 
+## Block mapping — the schema is symbolic, the writer is numeric
+
+✅ **Changed in Phase 6 (2026-08-22).** The mapping file users export and import names
+blocks and their properties; only `mc112.rs` knows numbers.
+
+```json
+"24": {
+  "unpainted": { "name": "minecraft:stone_stairs", "properties": { "facing": "south" } },
+  "painted_family": "none"
+}
+```
+
+- **`mc112::to_numeric` / `from_numeric`** are the only translation, and they are the same
+  table run in both directions. Metadata is modelled as the **sum** of each property's
+  contribution, which is how every 1.12 family in the table packs it.
+- **An unknown block name is an error** at mapping-parse time, not a silent stone. An
+  unknown *property* is ignored (1.12 blocks carry render-only properties worth no table
+  entry); an unknown property *value* is an error.
+- **Legacy numeric files migrate on load.** `BlockRef` is an untagged enum, so
+  `{"id": 67, "meta": 2}` still parses and `mapping_from_json` rewrites it. A pair the
+  table does not model stays numeric rather than failing — a hand-edited file still
+  converts. The web app imports through the `migrate_mapping_json()` WASM export, so
+  there is one implementation of the migration, in Rust.
+  `converter/tests/data/legacy-default-mapping.json` is a real pre-Phase-6 export and
+  pins it.
+- **`CompiledMapping` is the hot path.** The whole mapping is flattened to a 256 × 256
+  table of `(id, meta)` once, at `Anvil112::new` — so a voxel costs two array indexes, and
+  `Anvil112::new` is now fallible (that is where a bad block name surfaces).
+
+### Fidelity decisions taken in Phase 6
+
+| Change | Detail |
+|---|---|
+| `112–127` | Mapped to their donors (above). |
+| Fluids | Water and lava ¾/½/¼ use real fluid levels 2/4/6 — 1.12 renders a fluid at ≈ `(8 - level)/8`. Previously all water levels were full water and partial *lava* was glowstone while only ¼ was lava. |
+| Paint on natural blocks | Sand and trunk → terracotta, grass → concrete, leaves → wool, ice → stained glass. A painted sand block used to lose its paint entirely. |
+| Ramps | Unchanged mapping, now pinned by a test: Eden's ramp direction is its high edge and 1.12's stair `facing` is the direction it ascends toward, so S/W/N/E → meta 2/1/3/0. **Still unverified in a running game.** |
+| Diagnostics | `ConversionReport::unknown_block_types` — `(type, voxel count)`, most frequent first. Phase 7 surfaces it in the UI. |
+
+**Deliberately not done in Phase 6** (decided, not forgotten): wedges 40–55 stay
+walls/fences rather than corner stairs; doors 66–70 stay five identical plain doors; ladder
+(18) and vine (22) stay jungle planks and mossy cobblestone, because 1.12's real ladder and
+vine are attachment blocks that pop off without a supporting wall. Ramps and wedges also
+keep `painted_family: "none"` — 1.12 has no coloured stairs, so honouring paint there would
+replace a slope with a solid cube, and the shape is worth more than the hue.
+
 ## Key invariants and gotchas
 
 - **`converter/src/` is the authoritative implementation.** There is no C++ tree anymore
@@ -235,7 +285,8 @@ verify before relying on the void generator or the spawn fix on a real save.
 - **The release profile is `opt-level = "z"` with `wasm-opt` disabled.** Measured: a 74 MB
   world converts in 1.3 s, so this is fine; don't "optimise" it without measuring.
 - **Tests live in `converter/tests/`** (`fixtures.rs`, `golden.rs`, `parse_tests.rs`,
-  `conversion_tests.rs`, `testers.rs`) and CI runs `cargo test` plus
+  `conversion_tests.rs`, `block_map_tests.rs`, `testers.rs`, plus
+  `tests/data/legacy-default-mapping.json`) and CI runs `cargo test` plus
   `cargo clippy --all-targets -- -D warnings`. The golden-output tests canonicalize each
   `.mca` before hashing, so they pin content rather than sector placement or ZIP
   timestamps. `conversion_tests::all_three_paths_agree_on_*` feeds one world through raw,
@@ -251,6 +302,9 @@ verify before relying on the void generator or the spawn fix on a real save.
   `AnvilReader` mis-decoded 1.16+ packing and dropped 1.18+ sections), not a port. The
   `WorldFileHeader` struct is kept as documentation at
   `working/reference/WorldFileHeader.h`.
+- **Mapping JSON schema — changed** (Phase 6, decided in the plan up front). Named block
+  states with a properties map, numeric `(id, meta)` moved inside the writer, legacy files
+  migrated on import. See "Block mapping" above.
 - **Terrain generator — deleted.** `terrain.rs`, `noise.rs`, `eden_writer.rs` and the
   `generate_world()` WASM export were unreachable from the shipped app (the Generate tab
   was removed from the UI in `15143c4`, and `App.tsx` never called it). The repo is now

@@ -1,15 +1,55 @@
-export interface McBlock { id: number; meta: number; }
+/**
+ * A Minecraft block as written in a mapping file: a registry name plus properties.
+ * Mirrors `block_map::BlockRef` in the converter — see `converter/src/mc112.rs` for the
+ * name+properties → (id, meta) table the 1.12 writer resolves these through.
+ */
+export interface McBlockState {
+  name: string;
+  properties?: Record<string, string>;
+}
+
+/** The pre-Phase-6 numeric form. Only ever seen on import; the Rust side migrates it. */
+export interface McBlockNumeric { id: number; meta: number; }
+
+export type BlockRef = McBlockState | McBlockNumeric;
+
+export function isNamed(b: BlockRef): b is McBlockState {
+  return (b as McBlockState).name !== undefined;
+}
+
+/**
+ * Stable key for a block state, used as the `<option>` value: `name` plus its properties
+ * in sorted order, e.g. `minecraft:stone_stairs|facing=south`. Numeric leftovers (a
+ * hand-edited mapping naming an (id, meta) the converter does not model) key as `#id:meta`.
+ */
+export function blockKey(b: BlockRef): string {
+  if (!isNamed(b)) return `#${b.id}:${b.meta}`;
+  const props = Object.entries(b.properties ?? {})
+    .sort(([a], [c]) => a.localeCompare(c))
+    .map(([k, v]) => `${k}=${v}`);
+  return props.length ? `${b.name}|${props.join(",")}` : b.name;
+}
+
+/** Human-readable one-liner for a block state, for options the picker does not list. */
+export function blockLabel(b: BlockRef): string {
+  if (!isNamed(b)) return `Custom (id ${b.id}, meta ${b.meta})`;
+  const props = Object.entries(b.properties ?? {}).map(([k, v]) => `${k}=${v}`);
+  const short = b.name.replace(/^minecraft:/, "");
+  return props.length ? `${short} [${props.join(", ")}]` : short;
+}
 
 export type PaintedFamily = "none" | "concrete" | "wool" | "stained_glass" | "terracotta";
 
 export interface BlockEntry {
-  unpainted: McBlock;
+  unpainted: BlockRef;
   painted_family: PaintedFamily;
   /** Per-paint-byte overrides: key = Eden paint byte as string "1"–"54". Takes priority over painted_family. */
-  paint_colors?: Record<string, McBlock>;
+  paint_colors?: Record<string, BlockRef>;
 }
 
 export interface BlockMapping {
+  /** Mapping schema version. 2 since the block names replaced numeric (id, meta) pairs. */
+  version?: number;
   blocks: Record<string, BlockEntry>;
 }
 
@@ -111,54 +151,95 @@ export const EDEN_BLOCK_NAMES: Record<number, string> = {
   102: "BT Stone Side", 103: "BT Wood Side", 104: "BT Ice Side",
   105: "BT Shingle Side", 106: "BT Fence", 107: "BT Water",
   108: "BT Lava", 109: "BT Firework", 110: "BT Lightbox", 111: "BT Steel",
+  // 112–127 arrived with the 2026-08 game update. Their real names are unknown — the
+  // reference game source stops at 111 — so they are listed by the block each one reuses
+  // the appearance of (VuencEdit's donor table).
+  112: "New Block 112 (Stone)", 113: "New Block 113 (Dirt)",
+  114: "New Block 114 (Sand)", 115: "New Block 115 (Leaves)",
+  116: "New Block 116 (Trunk)", 117: "New Block 117 (Wood)",
+  118: "New Block 118 (Brick)", 119: "New Block 119 (Slate)",
+  120: "New Block 120 (Ice)", 121: "New Block 121 (Cloud)",
+  122: "New Block 122 (Water)", 123: "New Block 123 (Fence)",
+  124: "New Block 124 (Lava)", 125: "New Block 125 (Steel)",
+  126: "New Block 126 (Golden Cube)", 127: "New Block 127 (Lightbox)",
 };
 
-export const MC_BLOCK_OPTIONS: { label: string; id: number; meta: number }[] = [
-  { label: "Air", id: 0, meta: 0 },
-  { label: "Stone", id: 1, meta: 0 },
-  { label: "Grass Block", id: 2, meta: 0 },
-  { label: "Dirt", id: 3, meta: 0 },
-  { label: "Cobblestone", id: 4, meta: 0 },
-  { label: "Oak Planks", id: 5, meta: 0 },
-  { label: "Bedrock", id: 7, meta: 0 },
-  { label: "Water", id: 9, meta: 0 },
-  { label: "Lava", id: 11, meta: 0 },
-  { label: "Sand", id: 12, meta: 0 },
-  { label: "Gravel", id: 13, meta: 0 },
-  { label: "Oak Log", id: 17, meta: 0 },
-  { label: "Oak Leaves", id: 18, meta: 0 },
-  { label: "Smooth Sandstone", id: 24, meta: 2 },
-  { label: "White Wool", id: 35, meta: 0 },
-  { label: "Gold Block", id: 41, meta: 0 },
-  { label: "Iron Block", id: 42, meta: 0 },
-  { label: "Bricks", id: 45, meta: 0 },
-  { label: "TNT", id: 46, meta: 0 },
-  { label: "Bookshelf", id: 47, meta: 0 },
-  { label: "Mossy Cobblestone", id: 48, meta: 0 },
-  { label: "Obsidian", id: 49, meta: 0 },
-  { label: "Diamond Block", id: 57, meta: 0 },
-  { label: "Ice", id: 79, meta: 0 },
-  { label: "Oak Fence", id: 85, meta: 0 },
-  { label: "Glowstone", id: 89, meta: 0 },
-  { label: "Stone Bricks", id: 98, meta: 0 },
-  { label: "Vines", id: 106, meta: 0 },
-  { label: "Nether Brick", id: 112, meta: 0 },
-  { label: "End Portal Frame", id: 120, meta: 0 },
-  { label: "Cobblestone Wall", id: 139, meta: 0 },
-  { label: "Poppy", id: 38, meta: 0 },
-  { label: "Glass", id: 20, meta: 0 },
-  { label: "Sea Lantern", id: 169, meta: 0 },
-  { label: "Block of Quartz", id: 155, meta: 0 },
-  { label: "Chiseled Quartz", id: 155, meta: 1 },
-  { label: "Stained Clay (white)", id: 159, meta: 0 },
-  { label: "Oak Stairs", id: 53, meta: 0 },
-  { label: "Cobblestone Stairs", id: 67, meta: 0 },
-  { label: "Nether Brick Stairs", id: 114, meta: 0 },
-  { label: "Quartz Stairs", id: 156, meta: 0 },
-  { label: "White Concrete", id: 251, meta: 0 },
-  { label: "Oak Door", id: 64, meta: 0 },
-  { label: "Carpet (white)", id: 171, meta: 0 },
-  { label: "Jungle Planks", id: 5, meta: 3 },
+/**
+ * Stairs, one option per facing. Eden's ramp direction is the high-edge direction, and
+ * 1.12's `facing` is the direction the stair ascends toward — the same thing.
+ */
+const STAIR_FACINGS: [string, string][] = [
+  ["south", "S"], ["west", "W"], ["north", "N"], ["east", "E"],
+];
+
+const STAIR_OPTIONS: { label: string; block: McBlockState }[] =
+  ([
+    ["minecraft:stone_stairs", "Cobblestone Stairs"],
+    ["minecraft:oak_stairs", "Oak Stairs"],
+    ["minecraft:nether_brick_stairs", "Nether Brick Stairs"],
+    ["minecraft:quartz_stairs", "Quartz Stairs"],
+  ] as [string, string][]).flatMap(([name, label]) =>
+    STAIR_FACINGS.map(([facing, short]) => ({
+      label: `${label} (${short})`,
+      block: { name, properties: { facing } },
+    })),
+  );
+
+/**
+ * The blocks the picker offers. Every entry must be a state `converter/src/mc112.rs`
+ * models — the converter rejects an unknown name rather than silently writing stone, so a
+ * typo here surfaces as a failed conversion.
+ */
+export const MC_BLOCK_OPTIONS: { label: string; block: McBlockState }[] = [
+  { label: "Air", block: { name: "minecraft:air" } },
+  { label: "Stone", block: { name: "minecraft:stone" } },
+  { label: "Grass Block", block: { name: "minecraft:grass" } },
+  { label: "Dirt", block: { name: "minecraft:dirt" } },
+  { label: "Cobblestone", block: { name: "minecraft:cobblestone" } },
+  { label: "Oak Planks", block: { name: "minecraft:planks" } },
+  { label: "Jungle Planks", block: { name: "minecraft:planks", properties: { variant: "jungle" } } },
+  { label: "Bedrock", block: { name: "minecraft:bedrock" } },
+  { label: "Water (full)", block: { name: "minecraft:water" } },
+  { label: "Water (¾)", block: { name: "minecraft:water", properties: { level: "2" } } },
+  { label: "Water (½)", block: { name: "minecraft:water", properties: { level: "4" } } },
+  { label: "Water (¼)", block: { name: "minecraft:water", properties: { level: "6" } } },
+  { label: "Lava (full)", block: { name: "minecraft:lava" } },
+  { label: "Lava (¾)", block: { name: "minecraft:lava", properties: { level: "2" } } },
+  { label: "Lava (½)", block: { name: "minecraft:lava", properties: { level: "4" } } },
+  { label: "Lava (¼)", block: { name: "minecraft:lava", properties: { level: "6" } } },
+  { label: "Sand", block: { name: "minecraft:sand" } },
+  { label: "Gravel", block: { name: "minecraft:gravel" } },
+  { label: "Oak Log", block: { name: "minecraft:log" } },
+  { label: "Oak Leaves", block: { name: "minecraft:leaves" } },
+  { label: "Glass", block: { name: "minecraft:glass" } },
+  { label: "Smooth Sandstone", block: { name: "minecraft:sandstone", properties: { type: "smooth_sandstone" } } },
+  { label: "White Wool", block: { name: "minecraft:wool" } },
+  { label: "Poppy", block: { name: "minecraft:red_flower" } },
+  { label: "Gold Block", block: { name: "minecraft:gold_block" } },
+  { label: "Iron Block", block: { name: "minecraft:iron_block" } },
+  { label: "Bricks", block: { name: "minecraft:brick_block" } },
+  { label: "TNT", block: { name: "minecraft:tnt" } },
+  { label: "Bookshelf", block: { name: "minecraft:bookshelf" } },
+  { label: "Mossy Cobblestone", block: { name: "minecraft:mossy_cobblestone" } },
+  { label: "Obsidian", block: { name: "minecraft:obsidian" } },
+  { label: "Diamond Block", block: { name: "minecraft:diamond_block" } },
+  { label: "Oak Door", block: { name: "minecraft:wooden_door" } },
+  { label: "Ladder", block: { name: "minecraft:ladder" } },
+  { label: "Ice", block: { name: "minecraft:ice" } },
+  { label: "Oak Fence", block: { name: "minecraft:fence" } },
+  { label: "Glowstone", block: { name: "minecraft:glowstone" } },
+  { label: "Stone Bricks", block: { name: "minecraft:stonebrick" } },
+  { label: "Vines", block: { name: "minecraft:vine" } },
+  { label: "Nether Brick", block: { name: "minecraft:nether_brick" } },
+  { label: "End Portal Frame", block: { name: "minecraft:end_portal_frame" } },
+  { label: "Cobblestone Wall", block: { name: "minecraft:cobblestone_wall" } },
+  { label: "Block of Quartz", block: { name: "minecraft:quartz_block" } },
+  { label: "Chiseled Quartz", block: { name: "minecraft:quartz_block", properties: { variant: "chiseled" } } },
+  { label: "Stained Clay (white)", block: { name: "minecraft:stained_hardened_clay" } },
+  { label: "Sea Lantern", block: { name: "minecraft:sea_lantern" } },
+  { label: "Carpet (white)", block: { name: "minecraft:carpet" } },
+  { label: "White Concrete", block: { name: "minecraft:concrete" } },
+  ...STAIR_OPTIONS,
 ];
 
 export const PAINTED_FAMILIES: { value: PaintedFamily; label: string }[] = [

@@ -1,0 +1,369 @@
+//! Phase 6: block-map fidelity, the named mapping schema, and the legacy migration.
+//!
+//! The Phase 6 gate is that golden outputs move *deliberately* — so every mapping the
+//! phase changed is asserted here by explicit id and metadata, not left to a hash.
+
+#[path = "fixtures.rs"]
+mod fixtures;
+#[path = "golden.rs"]
+mod golden;
+
+use eden_converter::block_map::{
+    default_mapping, mapping_from_json, BlockRef, CompiledMapping, McBlock, SCHEMA_VERSION,
+};
+use eden_converter::mc112;
+use eden_converter::pipeline::ConvertOptions;
+use eden_converter::{convert, convert_with_report, default_mapping_json, migrate_mapping_json};
+use fixtures::{ChunkSize, FixtureWorld};
+use golden::read_zip_entry;
+use std::collections::BTreeMap;
+
+fn compiled() -> CompiledMapping {
+    CompiledMapping::compile(&default_mapping()).expect("the default mapping must compile")
+}
+
+/// `(id, meta)` for one Eden type, unpainted.
+fn unpainted(map: &CompiledMapping, block_type: u8) -> (u8, u8) {
+    let b = map.lookup(block_type, 0);
+    (b.id, b.meta)
+}
+
+const LEGACY_MAPPING_JSON: &str = include_str!("data/legacy-default-mapping.json");
+
+// ── schema ───────────────────────────────────────────────────────────────────
+
+#[test]
+fn default_mapping_exports_named_block_states() {
+    let json = default_mapping_json();
+    assert!(
+        json.contains("minecraft:stone_stairs"),
+        "the exported mapping should name blocks, not number them"
+    );
+    assert!(
+        !json.contains("\"id\":"),
+        "no numeric (id, meta) pair should survive into the exported mapping"
+    );
+    assert!(json.contains("\"facing\":\"south\""), "stair facings should be properties");
+    assert!(json.contains(&format!("\"version\":{SCHEMA_VERSION}")));
+}
+
+#[test]
+fn exported_mapping_round_trips() {
+    let json = default_mapping_json();
+    let reparsed = mapping_from_json(&json).expect("our own export must parse");
+    let a = compiled();
+    let b = CompiledMapping::compile(&reparsed).unwrap();
+    for t in 0..=255u8 {
+        for paint in [0u8, 1, 19, 54, 200] {
+            assert_eq!(
+                a.lookup(t, paint),
+                b.lookup(t, paint),
+                "export/import changed type {t} paint {paint}"
+            );
+        }
+    }
+}
+
+#[test]
+fn every_modelled_block_state_round_trips_through_numeric() {
+    for (name, id) in mc112::known_block_names() {
+        for meta in 0..16u8 {
+            let Some((back_name, props)) = mc112::from_numeric(McBlock::new(id, meta)) else {
+                continue; // metadata this family does not use
+            };
+            assert_eq!(back_name, name, "id {id} meta {meta} named the wrong block");
+            assert_eq!(
+                mc112::to_numeric(&back_name, &props).unwrap(),
+                McBlock::new(id, meta),
+                "{name} {props:?} did not return to ({id}, {meta})"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_unknown_block_name_is_rejected_rather_than_silently_stone() {
+    let json = r#"{"version":2,"blocks":{"2":{"unpainted":{"name":"minecraft:unobtainium"},"painted_family":"none"}}}"#;
+    let data = FixtureWorld::new()
+        .version(4)
+        .chunk_size(ChunkSize::Legacy64z)
+        .column(0, 0, |col| col.fill_band(0, 2))
+        .build();
+    // Via `convert_with_report`, not `convert`: the latter builds a `JsValue`, which only
+    // exists on the wasm target.
+    let err = convert_with_report(&data, Some(json), ConvertOptions::default())
+        .expect_err("a typo'd block name must fail the conversion");
+    assert!(err.contains("unobtainium"), "the error should name the offending block: {err}");
+}
+
+// ── legacy migration ─────────────────────────────────────────────────────────
+
+#[test]
+fn legacy_numeric_mapping_migrates_losslessly() {
+    // `tests/data/legacy-default-mapping.json` is the pre-Phase-6 `default_mapping_json()`
+    // output, i.e. exactly what a user's exported mapping file looks like.
+    let legacy: serde_json::Value = serde_json::from_str(LEGACY_MAPPING_JSON).unwrap();
+    let migrated = mapping_from_json(LEGACY_MAPPING_JSON).expect("legacy mapping must load");
+    let map = CompiledMapping::compile(&migrated).expect("migrated mapping must compile");
+
+    let entries = legacy["blocks"].as_object().unwrap();
+    assert_eq!(entries.len(), 111, "the legacy fixture covers Eden types 1–111");
+
+    for (key, entry) in entries {
+        let t: u8 = key.parse().unwrap();
+        let id = entry["unpainted"]["id"].as_u64().unwrap() as u8;
+        let meta = entry["unpainted"]["meta"].as_u64().unwrap() as u8;
+        assert_eq!(
+            unpainted(&map, t),
+            (id, meta),
+            "type {t} converts differently after migration"
+        );
+        assert_eq!(
+            migrated.blocks[&t].painted_family,
+            entry["painted_family"].as_str().unwrap(),
+            "type {t} lost its painted family"
+        );
+    }
+
+    assert_eq!(migrated.version, SCHEMA_VERSION);
+}
+
+#[test]
+fn a_migrated_mapping_keeps_its_own_paint_behaviour() {
+    // Phase 6 gave sand a painted family in the *default* mapping. A user's legacy file
+    // said "none", and migration must not quietly upgrade it — their world should keep
+    // converting the way their file says.
+    let map = CompiledMapping::compile(&mapping_from_json(LEGACY_MAPPING_JSON).unwrap()).unwrap();
+    assert_eq!(map.lookup(4, 19), McBlock::new(12, 0), "legacy painted sand stays plain sand");
+    assert_eq!(
+        compiled().lookup(4, 19),
+        McBlock::new(159, 14),
+        "the current default paints sand red terracotta"
+    );
+}
+
+#[test]
+fn migrate_mapping_json_rewrites_a_legacy_file_in_named_form() {
+    let out = migrate_mapping_json(LEGACY_MAPPING_JSON).expect("migration should succeed");
+    assert!(!out.contains("\"id\":"), "migrated output should carry no numeric pairs");
+    assert!(out.contains("minecraft:stone_stairs"));
+    // Idempotent: migrating an already-migrated file is a no-op.
+    let twice = migrate_mapping_json(&out).unwrap();
+    assert_eq!(
+        mapping_from_json(&twice).unwrap().blocks.len(),
+        mapping_from_json(&out).unwrap().blocks.len()
+    );
+}
+
+#[test]
+fn a_numeric_pair_the_table_does_not_model_survives_migration() {
+    // Hand-edited mappings can name an (id, meta) with no modelled block state. Migration
+    // keeps the pair rather than failing, so the file still converts.
+    let json = r#"{"blocks":{"2":{"unpainted":{"id":250,"meta":3},"painted_family":"none"}}}"#;
+    let mapping = mapping_from_json(json).expect("an unmodelled pair must not fail the parse");
+    assert!(matches!(mapping.blocks[&2].unpainted, BlockRef::Numeric(_)));
+    let map = CompiledMapping::compile(&mapping).unwrap();
+    assert_eq!(map.lookup(2, 0), McBlock::new(250, 3));
+}
+
+// ── fidelity: ramps ──────────────────────────────────────────────────────────
+
+#[test]
+fn ramp_direction_becomes_stair_facing() {
+    let map = compiled();
+    // 1.12 stair metadata: 0 = ascending east, 1 = west, 2 = south, 3 = north. Eden's ramp
+    // direction is the high edge, which is the same convention — S/W/N/E → 2/1/3/0.
+    // Verified against the format docs; still unverified visually in a running game.
+    for (base, stair_id) in [(24u8, 67u8), (28, 53), (32, 114), (36, 156)] {
+        assert_eq!(unpainted(&map, base), (stair_id, 2), "ramp {base} (S) should face south");
+        assert_eq!(unpainted(&map, base + 1), (stair_id, 1), "ramp {} (W)", base + 1);
+        assert_eq!(unpainted(&map, base + 2), (stair_id, 3), "ramp {} (N)", base + 2);
+        assert_eq!(unpainted(&map, base + 3), (stair_id, 0), "ramp {} (E)", base + 3);
+    }
+}
+
+#[test]
+fn ramps_ignore_paint_to_keep_their_shape() {
+    // 1.12 has no coloured stairs; honouring paint here would mean replacing the slope
+    // with a solid cube. Deliberate — see `block_map::default_mapping`.
+    let map = compiled();
+    assert_eq!(map.lookup(24, 19), McBlock::new(67, 2));
+}
+
+// ── fidelity: fluids ─────────────────────────────────────────────────────────
+
+#[test]
+fn fractional_fluids_use_real_fluid_levels() {
+    let map = compiled();
+    // 1.12 renders a fluid at height ≈ (8 - level)/8, so ¾/½/¼ are levels 2/4/6.
+    assert_eq!(unpainted(&map, 20), (9, 0), "full water");
+    assert_eq!(unpainted(&map, 59), (9, 2), "water ¾");
+    assert_eq!(unpainted(&map, 60), (9, 4), "water ½");
+    assert_eq!(unpainted(&map, 61), (9, 6), "water ¼");
+    // Before Phase 6, 62 and 63 were glowstone and only 64 was lava — so partial lava was
+    // both the wrong material and the wrong one of the three.
+    assert_eq!(unpainted(&map, 23), (11, 0), "full lava");
+    assert_eq!(unpainted(&map, 62), (11, 2), "lava ¾");
+    assert_eq!(unpainted(&map, 63), (11, 4), "lava ½");
+    assert_eq!(unpainted(&map, 64), (11, 6), "lava ¼");
+}
+
+#[test]
+fn lava_can_still_be_mapped_back_to_glowstone() {
+    // Worlds that use lava as a light source (neon signs) want the old behaviour; the
+    // mapping editor has to be able to express it.
+    let json = r#"{"version":2,"blocks":{"23":{"unpainted":{"name":"minecraft:glowstone"},"painted_family":"none"}}}"#;
+    let map = CompiledMapping::compile(&mapping_from_json(json).unwrap()).unwrap();
+    assert_eq!(map.lookup(23, 0), McBlock::new(89, 0));
+}
+
+// ── fidelity: paint on natural blocks ───────────────────────────────────────
+
+#[test]
+fn painted_natural_blocks_keep_their_colour() {
+    let map = compiled();
+    // Paint byte 19 is Eden's pure Red → MC dye 14.
+    assert_eq!(map.lookup(4, 19), McBlock::new(159, 14), "painted sand → red terracotta");
+    assert_eq!(map.lookup(8, 19), McBlock::new(251, 14), "painted grass → red concrete");
+    assert_eq!(map.lookup(5, 19), McBlock::new(35, 14), "painted leaves → red wool");
+    assert_eq!(map.lookup(6, 19), McBlock::new(159, 14), "painted trunk → red terracotta");
+    assert_eq!(map.lookup(15, 19), McBlock::new(95, 14), "painted ice → red stained glass");
+    // …and unpainted ones are untouched.
+    assert_eq!(unpainted(&map, 4), (12, 0));
+    assert_eq!(unpainted(&map, 8), (2, 0));
+    assert_eq!(unpainted(&map, 5), (18, 0));
+    assert_eq!(unpainted(&map, 6), (17, 0));
+    assert_eq!(unpainted(&map, 15), (79, 0));
+}
+
+// ── fidelity: the 2026-08 game update's blocks ──────────────────────────────
+
+#[test]
+fn new_format_blocks_convert_as_their_donors() {
+    let map = compiled();
+    // VuencEdit's donor table (`DOCUMENTATION/03-blocks-and-colors.md`): each of 112–127
+    // reuses an existing block's appearance, since their real names are unknown.
+    const DONORS: [(u8, u8); 16] = [
+        (112, 2), (113, 3), (114, 4), (115, 5), (116, 6), (117, 7), (118, 13), (119, 14),
+        (120, 15), (121, 19), (122, 20), (123, 21), (124, 23), (125, 74), (126, 71), (127, 72),
+    ];
+    for (new_type, donor) in DONORS {
+        assert!(map.is_known(new_type), "type {new_type} should be mapped, not unknown");
+        for paint in [0u8, 19, 54] {
+            assert_eq!(
+                map.lookup(new_type, paint),
+                map.lookup(donor, paint),
+                "type {new_type} should convert exactly as its donor {donor}"
+            );
+        }
+    }
+    // Before Phase 6 every one of these fell through to stone (1, 0).
+    assert_eq!(unpainted(&map, 121), (35, 0), "new-format cloud → wool, not stone");
+    assert_eq!(unpainted(&map, 127), (89, 0), "new-format lightbox → glowstone, not stone");
+}
+
+#[test]
+fn a_new_format_world_produces_non_stone_blocks() {
+    // Phase 6 gate: "a 112–127 fixture produces non-stone output", end to end.
+    let data = FixtureWorld::new()
+        .version(5)
+        .chunk_size(ChunkSize::New256z)
+        .column(0, 0, |col| {
+            for (i, block_type) in (112u8..=127).enumerate() {
+                col.set_voxel(0, i, 0, 0, block_type, 0);
+            }
+        })
+        .build();
+
+    let zip = convert(&data, None, None, None).expect("conversion should succeed");
+    let mca = read_zip_entry(&zip, "region/r.0.0.mca");
+    let ids = section_block_ids(&mca);
+    for (i, block_type) in (112u8..=127).enumerate() {
+        let expected = compiled().lookup(block_type, 0).id;
+        assert_eq!(
+            ids[eden_converter::eden::anvil_voxel_idx(i, 0, 0)],
+            expected,
+            "type {block_type} should convert to {expected}"
+        );
+    }
+    assert!(
+        ids.iter().filter(|&&id| id == 1).count() < 16,
+        "the new-format blocks must not all be stone any more"
+    );
+}
+
+/// The first `Blocks` byte array in the first chunk of a region file.
+fn section_block_ids(mca: &[u8]) -> Vec<u8> {
+    use std::io::Read;
+    let loc = u32::from_be_bytes(mca[0..4].try_into().unwrap());
+    let start = (loc >> 8) as usize * 4096;
+    let length = u32::from_be_bytes(mca[start..start + 4].try_into().unwrap()) as usize;
+    let mut nbt = Vec::new();
+    flate2::read::ZlibDecoder::new(&mca[start + 5..start + 4 + length])
+        .read_to_end(&mut nbt)
+        .expect("chunk payload should be zlib");
+    // TAG_Byte_Array(7) "Blocks" + 4-byte length.
+    let mut needle = vec![7u8];
+    needle.extend_from_slice(&6u16.to_be_bytes());
+    needle.extend_from_slice(b"Blocks");
+    let pos = nbt.windows(needle.len()).position(|w| w == needle).expect("Blocks array");
+    let data = pos + needle.len() + 4;
+    nbt[data..data + 4096].to_vec()
+}
+
+// ── diagnostics ──────────────────────────────────────────────────────────────
+
+#[test]
+fn unmapped_types_fall_back_to_stone_and_are_counted() {
+    // 0–127 are all mapped now, so an unmapped type means a world from a game version
+    // newer than this converter. It still converts (to stone) — but says so.
+    let data = FixtureWorld::new()
+        .version(4)
+        .chunk_size(ChunkSize::Legacy64z)
+        .column(0, 0, |col| {
+            col.set_voxel(0, 0, 0, 0, 200, 0);
+            col.set_voxel(0, 1, 0, 0, 200, 0);
+            col.set_voxel(0, 2, 0, 0, 201, 0);
+            col.set_voxel(0, 3, 0, 0, 2, 0);
+        })
+        .build();
+
+    let (_zip, report) = convert_with_report(&data, None, ConvertOptions::default())
+        .expect("an unmapped type must not fail the conversion");
+    assert_eq!(
+        report.unknown_block_types,
+        vec![(200, 2), (201, 1)],
+        "unknown types should be counted, most frequent first"
+    );
+}
+
+#[test]
+fn a_fully_mapped_world_reports_no_unknown_types() {
+    let data = FixtureWorld::new()
+        .version(4)
+        .chunk_size(ChunkSize::Legacy64z)
+        .column(0, 0, |col| col.fill_band(0, 2))
+        .build();
+    let (_zip, report) = convert_with_report(&data, None, ConvertOptions::default()).unwrap();
+    assert!(report.unknown_block_types.is_empty());
+}
+
+// ── properties ───────────────────────────────────────────────────────────────
+
+#[test]
+fn unknown_properties_are_ignored_but_unknown_values_are_not() {
+    let mut props = BTreeMap::new();
+    props.insert("waterlogged".to_string(), "true".to_string());
+    assert_eq!(
+        mc112::to_numeric("minecraft:stone", &props).unwrap(),
+        McBlock::new(1, 0),
+        "a property 1.12 does not have should be ignored, not fatal"
+    );
+
+    let mut bad = BTreeMap::new();
+    bad.insert("facing".to_string(), "up".to_string());
+    assert!(
+        mc112::to_numeric("minecraft:stone_stairs", &bad).is_err(),
+        "a facing that does not exist should be reported"
+    );
+}

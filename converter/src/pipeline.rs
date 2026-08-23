@@ -8,7 +8,7 @@
 //! exporter, not an invitation to write one now (see `AUDIT-2026-08-22.md` §4).
 
 use crate::anvil::AnvilArchive;
-use crate::block_map::{self, BlockMapping};
+use crate::block_map::{BlockMapping, CompiledMapping};
 use crate::eden::{anvil_voxel_idx, eden_voxel_idx, ColumnBands, WorldInfo};
 use crate::source::ColumnSource;
 use serde::Serialize;
@@ -37,6 +37,9 @@ pub struct ConversionReport {
     pub sections_written: usize,
     pub player_chunk_x: i32,
     pub player_chunk_z: i32,
+    /// `(eden_block_type, voxel_count)` for types the mapping did not cover — they were
+    /// converted to stone. Most frequent first.
+    pub unknown_block_types: Vec<(u8, u64)>,
 }
 
 /// User-facing conversion choices, both already judged in `AUDIT-2026-08-22.md` §2.4/§2.6:
@@ -67,6 +70,12 @@ pub trait WorldWriter {
 
     /// Finish, yielding `(path, bytes)` pairs relative to the world root.
     fn into_files(self, info: &WorldInfo) -> Result<Vec<(String, Vec<u8>)>, String>;
+
+    /// Eden block types the mapping did not cover, with the number of voxels of each,
+    /// most frequent first. Reported rather than silently converted to stone.
+    fn unknown_block_types(&self) -> Vec<(u8, u64)> {
+        Vec::new()
+    }
 }
 
 /// Minecraft Java Edition 1.12 (`DataVersion` 1343): numeric block IDs, Anvil regions.
@@ -74,17 +83,24 @@ pub trait WorldWriter {
 /// (`AUDIT-2026-08-22.md` §4).
 pub struct Anvil112 {
     archive: AnvilArchive,
-    mapping: BlockMapping,
+    mapping: CompiledMapping,
     options: ConvertOptions,
+    /// Voxels seen per Eden block type the mapping has no entry for. Those become stone;
+    /// counting them is what stops that being silent (`AUDIT-2026-08-22.md` §5.5).
+    unknown_seen: [u64; 256],
 }
 
 impl Anvil112 {
-    pub fn new(mapping: BlockMapping, options: ConvertOptions) -> Self {
-        Anvil112 {
+    /// Fails if the mapping names a Minecraft block or property value [`crate::mc112`]
+    /// does not model — a typo in an imported mapping surfaces here, before any voxel is
+    /// written, rather than as silent stone.
+    pub fn new(mapping: &BlockMapping, options: ConvertOptions) -> Result<Self, String> {
+        Ok(Anvil112 {
             archive: AnvilArchive::new(options.full_bright),
-            mapping,
+            mapping: CompiledMapping::compile(mapping)?,
             options,
-        }
+            unknown_seen: [0; 256],
+        })
     }
 }
 
@@ -103,7 +119,10 @@ impl WorldWriter for Anvil112 {
                         let local_idx = eden_voxel_idx(ex, ez, ey);
                         let block_type = bands.block(band, local_idx);
                         let paint_byte = bands.paint(band, local_idx);
-                        let mc = block_map::resolve(&self.mapping, block_type, paint_byte);
+                        if block_type != 0 && !self.mapping.is_known(block_type) {
+                            self.unknown_seen[block_type as usize] += 1;
+                        }
+                        let mc = self.mapping.lookup(block_type, paint_byte);
                         if mc.id == 0 {
                             continue;
                         }
@@ -129,6 +148,18 @@ impl WorldWriter for Anvil112 {
         let written = sections.len();
         self.archive.write_chunk(out_cx, out_cz, sections);
         written
+    }
+
+    fn unknown_block_types(&self) -> Vec<(u8, u64)> {
+        let mut counts: Vec<(u8, u64)> = self
+            .unknown_seen
+            .iter()
+            .enumerate()
+            .filter(|(_, &n)| n > 0)
+            .map(|(t, &n)| (t as u8, n))
+            .collect();
+        counts.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        counts
     }
 
     fn into_files(self, info: &WorldInfo) -> Result<Vec<(String, Vec<u8>)>, String> {
@@ -186,6 +217,7 @@ pub fn convert_columns<S: ColumnSource + ?Sized, W: WorldWriter>(
         sections_written,
         player_chunk_x,
         player_chunk_z,
+        unknown_block_types: writer.unknown_block_types(),
     })
 }
 
@@ -195,7 +227,7 @@ pub fn convert_source<S: ColumnSource + ?Sized>(
     mapping: BlockMapping,
     options: ConvertOptions,
 ) -> Result<(Vec<u8>, ConversionReport), String> {
-    let mut writer = Anvil112::new(mapping, options);
+    let mut writer = Anvil112::new(&mapping, options)?;
     let report = convert_columns(src, &mut writer)?;
     let files = writer.into_files(src.info())?;
     Ok((package_zip(files)?, report))

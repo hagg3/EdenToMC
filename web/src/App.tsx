@@ -12,6 +12,7 @@ type WasmModule = {
     vanillaTerrain?: boolean | null,
     fullBright?: boolean | null,
   ) => Uint8Array<ArrayBufferLike>;
+  migrate_mapping_json: (json: string) => string;
 };
 
 export default function App() {
@@ -33,7 +34,12 @@ export default function App() {
       await mod.default();
       const jsonStr: string = mod.default_mapping_json();
       setMapping(JSON.parse(jsonStr));
-      wasmRef.current = { convert: mod.convert };
+      // Read the exports through a cast: `web/src/wasm/` is a build artefact regenerated
+      // by CI on push (and by `wasm-pack build` locally), so the committed typings lag
+      // behind `converter/src`. A stale bundle surfaces as a missing function at the call
+      // site rather than a silently wrong conversion.
+      const api = mod as unknown as WasmModule;
+      wasmRef.current = { convert: api.convert, migrate_mapping_json: api.migrate_mapping_json };
       setWasmReady(true);
     }).catch(e => {
       setStatus("Failed to load converter: " + e);
@@ -173,7 +179,11 @@ export default function App() {
         </div>
         {showMapping && mapping && (
           <div style={{ marginTop: 16 }}>
-            <BlockMappingEditor mapping={mapping} onChange={setMapping} />
+            <BlockMappingEditor
+              mapping={mapping}
+              onChange={setMapping}
+              migrate={json => wasmRef.current!.migrate_mapping_json(json)}
+            />
           </div>
         )}
       </div>

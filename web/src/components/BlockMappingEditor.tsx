@@ -1,12 +1,47 @@
 import React, { useState } from "react";
 import {
-  BlockMapping, BlockEntry, McBlock, PaintedFamily,
+  BlockMapping, BlockEntry, BlockRef, PaintedFamily, blockKey, blockLabel,
   EDEN_BLOCK_NAMES, MC_BLOCK_OPTIONS, PAINTED_FAMILIES, EDEN_PAINT_COLORS,
 } from "../types";
 
 interface Props {
   mapping: BlockMapping;
   onChange: (m: BlockMapping) => void;
+  /** Runs an imported mapping through the converter's own migration (`migrate_mapping_json`). */
+  migrate?: (json: string) => string;
+}
+
+/** Look a block state up by its key, for turning a `<select>` value back into a state. */
+const OPTIONS_BY_KEY = new Map(MC_BLOCK_OPTIONS.map(o => [blockKey(o.block), o.block]));
+
+/**
+ * The picker's options, plus the block currently selected if it is not one of them —
+ * which happens for an imported mapping that names a block this list does not offer, and
+ * for a numeric pair the converter could not migrate. Without this the `<select>` would
+ * silently show the first option and overwrite the user's choice on the next edit.
+ */
+function BlockSelect({ value, onChange, style }: {
+  value: BlockRef;
+  onChange: (b: BlockRef) => void;
+  style?: React.CSSProperties;
+}) {
+  const key = blockKey(value);
+  const known = OPTIONS_BY_KEY.has(key);
+  return (
+    <select
+      value={key}
+      onChange={e => {
+        const picked = OPTIONS_BY_KEY.get(e.target.value);
+        if (picked) onChange(picked);
+      }}
+      style={{ ...selectStyle, ...style }}
+    >
+      {!known && <option value={key}>{blockLabel(value)} (from file)</option>}
+      {MC_BLOCK_OPTIONS.map(o => (
+        <option key={blockKey(o.block)} value={blockKey(o.block)}>{o.label}</option>
+      ))}
+    </select>
+  );
 }
 
 const GROUP_LABELS: [string, number[]][] = [
@@ -15,17 +50,17 @@ const GROUP_LABELS: [string, number[]][] = [
   ["Side Ramps / Wedges", [40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55]],
   ["Special Blocks", [56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81]],
   ["Expansion Blocks", [82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100,101,102,103,104,105,106,107,108,109,110,111]],
+  ["New Blocks (2026-08 update)", [112,113,114,115,116,117,118,119,120,121,122,123,124,125,126,127]],
 ];
 
 function PaintOverrideRow({ paintByte, block, onUpdate, onRemove }: {
   paintByte: number;
-  block: McBlock;
-  onUpdate: (b: McBlock) => void;
+  block: BlockRef;
+  onUpdate: (b: BlockRef) => void;
   onRemove: () => void;
 }) {
   const color = EDEN_PAINT_COLORS[paintByte - 1];
   const [r, g, b] = color.rgb;
-  const sel = `${block.id}:${block.meta}`;
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 4 }}>
       <span style={{
@@ -36,18 +71,7 @@ function PaintOverrideRow({ paintByte, block, onUpdate, onRemove }: {
         {paintByte} – {color.label}
       </span>
       <span style={{ color: "#3d7a5a", fontSize: 11 }}>→</span>
-      <select
-        value={sel}
-        onChange={e => {
-          const [id, meta] = e.target.value.split(":").map(Number);
-          onUpdate({ id, meta });
-        }}
-        style={{ ...selectStyle, flex: 1 }}
-      >
-        {MC_BLOCK_OPTIONS.map(o => (
-          <option key={`${o.id}:${o.meta}`} value={`${o.id}:${o.meta}`}>{o.label}</option>
-        ))}
-      </select>
+      <BlockSelect value={block} onChange={onUpdate} style={{ flex: 1 }} />
       <button onClick={onRemove} style={{
         background: "none", border: "none", color: "#ef4444", cursor: "pointer",
         fontSize: 14, padding: "0 2px", lineHeight: 1, flexShrink: 0,
@@ -58,20 +82,19 @@ function PaintOverrideRow({ paintByte, block, onUpdate, onRemove }: {
 
 function AddOverrideRow({ existingKeys, onAdd }: {
   existingKeys: Set<number>;
-  onAdd: (paintByte: number, block: McBlock) => void;
+  onAdd: (paintByte: number, block: BlockRef) => void;
 }) {
   const [paintByte, setPaintByte] = useState<number>(() => {
     for (let i = 1; i <= 54; i++) if (!existingKeys.has(i)) return i;
     return 1;
   });
-  const [blockSel, setBlockSel] = useState("1:0");
+  const [block, setBlock] = useState<BlockRef>(MC_BLOCK_OPTIONS[1].block); // Stone
 
   const availablePaints = Array.from({ length: 54 }, (_, i) => i + 1).filter(p => !existingKeys.has(p));
   if (availablePaints.length === 0) return null;
 
   const handleAdd = () => {
-    const [id, meta] = blockSel.split(":").map(Number);
-    onAdd(paintByte, { id, meta });
+    onAdd(paintByte, block);
     const next = availablePaints.find(p => p !== paintByte && !existingKeys.has(p));
     if (next) setPaintByte(next);
   };
@@ -89,15 +112,7 @@ function AddOverrideRow({ existingKeys, onAdd }: {
         })}
       </select>
       <span style={{ color: "#3d7a5a", fontSize: 11 }}>→</span>
-      <select
-        value={blockSel}
-        onChange={e => setBlockSel(e.target.value)}
-        style={{ ...selectStyle, flex: 1 }}
-      >
-        {MC_BLOCK_OPTIONS.map(o => (
-          <option key={`${o.id}:${o.meta}`} value={`${o.id}:${o.meta}`}>{o.label}</option>
-        ))}
-      </select>
+      <BlockSelect value={block} onChange={setBlock} style={{ flex: 1 }} />
       <button onClick={handleAdd} style={{
         background: "#15803d", color: "#f1f5f9", border: "none", borderRadius: 5,
         padding: "3px 8px", fontSize: 11, cursor: "pointer", fontWeight: 600, flexShrink: 0,
@@ -113,15 +128,14 @@ function BlockRow({ edenId, entry, onUpdate }: {
 }) {
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
-  const setUnpainted = (id: number, meta: number) =>
-    onUpdate({ ...entry, unpainted: { id, meta } });
+  const setUnpainted = (block: BlockRef) => onUpdate({ ...entry, unpainted: block });
   const setPaintedFamily = (f: PaintedFamily) =>
     onUpdate({ ...entry, painted_family: f });
 
   const paintColors = entry.paint_colors ?? {};
   const overrideCount = Object.keys(paintColors).length;
 
-  const setOverride = (paintByte: number, block: McBlock) => {
+  const setOverride = (paintByte: number, block: BlockRef) => {
     onUpdate({ ...entry, paint_colors: { ...paintColors, [String(paintByte)]: block } });
   };
   const removeOverride = (paintByte: number) => {
@@ -129,8 +143,6 @@ function BlockRow({ edenId, entry, onUpdate }: {
     delete next[String(paintByte)];
     onUpdate({ ...entry, paint_colors: Object.keys(next).length > 0 ? next : undefined });
   };
-
-  const sel = `${entry.unpainted.id}:${entry.unpainted.meta}`;
 
   return (
     <>
@@ -140,18 +152,7 @@ function BlockRow({ edenId, entry, onUpdate }: {
           {EDEN_BLOCK_NAMES[edenId] ?? `Block ${edenId}`}
         </td>
         <td style={{ padding: "6px 8px" }}>
-          <select
-            value={sel}
-            onChange={e => {
-              const [id, meta] = e.target.value.split(":").map(Number);
-              setUnpainted(id, meta);
-            }}
-            style={selectStyle}
-          >
-            {MC_BLOCK_OPTIONS.map(o => (
-              <option key={`${o.id}:${o.meta}`} value={`${o.id}:${o.meta}`}>{o.label}</option>
-            ))}
-          </select>
+          <BlockSelect value={entry.unpainted} onChange={setUnpainted} />
         </td>
         <td style={{ padding: "6px 8px" }}>
           <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
@@ -219,7 +220,7 @@ const selectStyle: React.CSSProperties = {
   width: "100%",
 };
 
-export function BlockMappingEditor({ mapping, onChange }: Props) {
+export function BlockMappingEditor({ mapping, onChange, migrate }: Props) {
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({ "Core Blocks": true });
 
   const update = (id: number, entry: BlockEntry) => {
@@ -238,7 +239,13 @@ export function BlockMappingEditor({ mapping, onChange }: Props) {
     const f = e.target.files?.[0];
     if (!f) return;
     f.text().then(txt => {
-      try { onChange(JSON.parse(txt)); } catch { alert("Invalid mapping JSON"); }
+      try {
+        // Mapping files exported before the block names replaced numeric (id, meta) pairs
+        // are migrated by the converter itself, so there is one implementation of it.
+        onChange(JSON.parse(migrate ? migrate(txt) : txt));
+      } catch (err) {
+        alert("Could not load mapping: " + err);
+      }
     });
   };
 

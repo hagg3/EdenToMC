@@ -3,6 +3,7 @@ import {
   BlockMapping, BlockEntry, BlockRef, PaintedFamily, blockKey, blockLabel,
   EDEN_BLOCK_NAMES, MC_BLOCK_OPTIONS, PAINTED_FAMILIES, EDEN_PAINT_COLORS,
 } from "../types";
+import { chromeButton, chromeButtonAccent, recessedWell, colors, ACCENT_HEX, DANGER_HEX } from "../styles/designSystem";
 
 interface Props {
   mapping: BlockMapping;
@@ -20,16 +21,18 @@ const OPTIONS_BY_KEY = new Map(MC_BLOCK_OPTIONS.map(o => [blockKey(o.block), o.b
  * for a numeric pair the converter could not migrate. Without this the `<select>` would
  * silently show the first option and overwrite the user's choice on the next edit.
  */
-function BlockSelect({ value, onChange, style }: {
+function BlockSelect({ value, onChange, style, ariaLabel }: {
   value: BlockRef;
   onChange: (b: BlockRef) => void;
   style?: React.CSSProperties;
+  ariaLabel: string;
 }) {
   const key = blockKey(value);
   const known = OPTIONS_BY_KEY.has(key);
   return (
     <select
       value={key}
+      aria-label={ariaLabel}
       onChange={e => {
         const picked = OPTIONS_BY_KEY.get(e.target.value);
         if (picked) onChange(picked);
@@ -63,19 +66,23 @@ function PaintOverrideRow({ paintByte, block, onUpdate, onRemove }: {
   const [r, g, b] = color.rgb;
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 4 }}>
-      <span style={{
+      <span aria-hidden="true" style={{
         display: "inline-block", width: 14, height: 14, borderRadius: 3, flexShrink: 0,
-        background: `rgb(${r},${g},${b})`, border: "1px solid #1a6b3a",
+        background: `rgb(${r},${g},${b})`, boxShadow: "inset 0 0 0 1px rgba(0,0,0,.4)",
       }} />
-      <span style={{ color: "#4d9970", fontSize: 11, minWidth: 100, flexShrink: 0 }}>
+      <span style={{ color: colors.TEXT_MUTED, fontSize: 11, minWidth: 100, flexShrink: 0 }}>
         {paintByte} – {color.label}
       </span>
-      <span style={{ color: "#3d7a5a", fontSize: 11 }}>→</span>
-      <BlockSelect value={block} onChange={onUpdate} style={{ flex: 1 }} />
-      <button onClick={onRemove} style={{
-        background: "none", border: "none", color: "#ef4444", cursor: "pointer",
-        fontSize: 14, padding: "0 2px", lineHeight: 1, flexShrink: 0,
-      }}>✕</button>
+      <span aria-hidden="true" style={{ color: colors.TEXT_MUTED, fontSize: 11 }}>→</span>
+      <BlockSelect value={block} onChange={onUpdate} style={{ flex: 1 }} ariaLabel={`Block for paint ${paintByte} – ${color.label}`} />
+      <button
+        onClick={onRemove}
+        aria-label={`Remove override for paint ${paintByte} – ${color.label}`}
+        style={{
+          background: "none", border: "none", color: DANGER_HEX, cursor: "pointer",
+          fontSize: 14, padding: "0 2px", lineHeight: 1, flexShrink: 0,
+        }}
+      >✕</button>
     </div>
   );
 }
@@ -100,9 +107,10 @@ function AddOverrideRow({ existingKeys, onAdd }: {
   };
 
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 6, paddingTop: 6, borderTop: "1px solid #1a6b3a" }}>
+    <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 6, paddingTop: 6, borderTop: "1px solid rgba(255,255,255,.08)" }}>
       <select
         value={paintByte}
+        aria-label="Paint color to add an override for"
         onChange={e => setPaintByte(Number(e.target.value))}
         style={{ ...selectStyle, width: 160, flexShrink: 0 }}
       >
@@ -111,12 +119,11 @@ function AddOverrideRow({ existingKeys, onAdd }: {
           return <option key={p} value={p}>{p} – {c.label}</option>;
         })}
       </select>
-      <span style={{ color: "#3d7a5a", fontSize: 11 }}>→</span>
-      <BlockSelect value={block} onChange={setBlock} style={{ flex: 1 }} />
-      <button onClick={handleAdd} style={{
-        background: "#15803d", color: "#f1f5f9", border: "none", borderRadius: 5,
-        padding: "3px 8px", fontSize: 11, cursor: "pointer", fontWeight: 600, flexShrink: 0,
-      }}>+ Add</button>
+      <span aria-hidden="true" style={{ color: colors.TEXT_MUTED, fontSize: 11 }}>→</span>
+      <BlockSelect value={block} onChange={setBlock} style={{ flex: 1 }} ariaLabel="Block for new paint override" />
+      <button onClick={handleAdd} style={{ ...chromeButtonAccent(false, undefined, undefined, { padding: "3px 10px", fontSize: 11, fontWeight: 600 }), flexShrink: 0 }}>
+        + Add
+      </button>
     </div>
   );
 }
@@ -134,6 +141,7 @@ function BlockRow({ edenId, entry, onUpdate }: {
 
   const paintColors = entry.paint_colors ?? {};
   const overrideCount = Object.keys(paintColors).length;
+  const blockName = EDEN_BLOCK_NAMES[edenId] ?? `Block ${edenId}`;
 
   const setOverride = (paintByte: number, block: BlockRef) => {
     onUpdate({ ...entry, paint_colors: { ...paintColors, [String(paintByte)]: block } });
@@ -146,20 +154,21 @@ function BlockRow({ edenId, entry, onUpdate }: {
 
   return (
     <>
-      <tr style={{ borderBottom: advancedOpen ? "none" : "1px solid #1a6b3a" }}>
-        <td style={{ padding: "6px 8px", color: "#86efac", fontSize: 12, whiteSpace: "nowrap" }}>
-          <span style={{ color: "#3d7a5a", marginRight: 6 }}>{edenId}</span>
-          {EDEN_BLOCK_NAMES[edenId] ?? `Block ${edenId}`}
+      <tr style={{ borderBottom: advancedOpen ? "none" : "1px solid rgba(255,255,255,.06)" }}>
+        <td style={{ padding: "6px 8px", color: colors.TEXT_DIM, fontSize: 12, whiteSpace: "nowrap" }}>
+          <span style={{ color: colors.TEXT_MUTED, marginRight: 6 }}>{edenId}</span>
+          {blockName}
         </td>
         <td style={{ padding: "6px 8px" }}>
-          <BlockSelect value={entry.unpainted} onChange={setUnpainted} />
+          <BlockSelect value={entry.unpainted} onChange={setUnpainted} ariaLabel={`Unpainted Minecraft block for ${blockName}`} />
         </td>
         <td style={{ padding: "6px 8px" }}>
           <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
             <select
               value={entry.painted_family}
+              aria-label={`Painted Minecraft block family for ${blockName}`}
               onChange={e => setPaintedFamily(e.target.value as PaintedFamily)}
-              style={{ ...selectStyle, flex: 1, color: entry.painted_family !== "none" ? "#34d399" : "#4d9970" }}
+              style={{ ...selectStyle, flex: 1, color: entry.painted_family !== "none" ? ACCENT_HEX : colors.TEXT_MUTED }}
             >
               {PAINTED_FAMILIES.map(f => (
                 <option key={f.value} value={f.value}>{f.label}</option>
@@ -167,13 +176,12 @@ function BlockRow({ edenId, entry, onUpdate }: {
             </select>
             <button
               onClick={() => setAdvancedOpen(o => !o)}
-              title={advancedOpen ? "Close overrides" : "Add per-color overrides"}
+              aria-expanded={advancedOpen}
+              aria-label={`${advancedOpen ? "Hide" : "Show"} per-color overrides for ${blockName}${overrideCount > 0 ? ` (${overrideCount} set)` : ""}`}
               style={{
-                background: advancedOpen ? "#166534" : (overrideCount > 0 ? "#166534" : "#14532d"),
-                border: `1px solid ${overrideCount > 0 ? "#22c55e" : "#1a6b3a"}`,
-                color: overrideCount > 0 ? "#4ade80" : "#4d9970",
-                borderRadius: 5, padding: "3px 7px", fontSize: 11,
-                cursor: "pointer", whiteSpace: "nowrap", flexShrink: 0,
+                ...chromeButton(false, { padding: "3px 7px", fontSize: 11, borderRadius: 5 }),
+                ...(overrideCount > 0 || advancedOpen ? { boxShadow: `inset 0 0 0 1px ${ACCENT_HEX}, 0 .5px .5px rgba(255,255,255,.2)`, color: ACCENT_HEX } : {}),
+                flexShrink: 0, whiteSpace: "nowrap",
               }}
             >
               {advancedOpen ? "▲" : "⚙"}{overrideCount > 0 ? ` ${overrideCount}` : ""}
@@ -182,9 +190,9 @@ function BlockRow({ edenId, entry, onUpdate }: {
         </td>
       </tr>
       {advancedOpen && (
-        <tr style={{ borderBottom: "1px solid #1a6b3a" }}>
-          <td colSpan={3} style={{ padding: "6px 12px 10px 24px", background: "#052e16" }}>
-            <div style={{ fontSize: 11, color: "#3d7a5a", marginBottom: 4 }}>
+        <tr style={{ borderBottom: "1px solid rgba(255,255,255,.06)" }}>
+          <td colSpan={3} style={{ padding: "6px 12px 10px 24px", background: "rgba(0,0,0,.2)" }}>
+            <div style={{ fontSize: 11, color: colors.TEXT_MUTED, marginBottom: 4 }}>
               Per-color overrides — these take priority over the family setting above.
             </div>
             {Object.entries(paintColors)
@@ -211,11 +219,7 @@ function BlockRow({ edenId, entry, onUpdate }: {
 }
 
 const selectStyle: React.CSSProperties = {
-  background: "#0d3d26",
-  color: "#e2e8f0",
-  border: "1px solid #1a6b3a",
-  borderRadius: 6,
-  padding: "4px 6px",
+  ...recessedWell({ borderRadius: 6, padding: "4px 6px" }),
   fontSize: 12,
   width: "100%",
 };
@@ -251,12 +255,14 @@ export function BlockMappingEditor({ mapping, onChange, migrate }: Props) {
 
   return (
     <div>
-      <div style={{ display: "flex", gap: 8, marginBottom: 16, alignItems: "center" }}>
-        <span style={{ color: "#86efac", fontSize: 13, flex: 1 }}>
+      <div style={{ display: "flex", gap: 8, marginBottom: 16, alignItems: "center", flexWrap: "wrap" }}>
+        <span style={{ color: colors.TEXT_DIM, fontSize: 13, flex: 1, minWidth: 200 }}>
           Customise how each Eden block maps to Minecraft. Use ⚙ for per-color overrides.
         </span>
-        <button onClick={exportJson} style={btnStyle("#15803d")}>Export JSON</button>
-        <label style={{ ...btnStyle("#14532d"), cursor: "pointer" }}>
+        <button onClick={exportJson} style={chromeButtonAccent(false, undefined, undefined, { padding: "6px 14px", fontSize: 12 })}>
+          Export JSON
+        </button>
+        <label style={{ ...chromeButton(false, { padding: "6px 14px", fontSize: 12, display: "inline-block" }) }}>
           Import JSON
           <input type="file" accept=".json" style={{ display: "none" }} onChange={importJson} />
         </label>
@@ -264,20 +270,26 @@ export function BlockMappingEditor({ mapping, onChange, migrate }: Props) {
 
       {GROUP_LABELS.map(([label, ids]) => {
         const open = openGroups[label] ?? false;
+        const panelId = `group-${label.replace(/\s+/g, "-").toLowerCase()}`;
         return (
-          <div key={label} style={{ marginBottom: 8, border: "1px solid #1a6b3a", borderRadius: 8, overflow: "hidden" }}>
+          <div key={label} style={{ marginBottom: 8, borderRadius: 8, overflow: "hidden", boxShadow: "inset 0 0 0 1px rgba(255,255,255,.08)" }}>
             <button
               onClick={() => setOpenGroups(g => ({ ...g, [label]: !open }))}
-              style={{ width: "100%", textAlign: "left", padding: "10px 14px", background: "#14532d",
-                border: "none", color: "#e2e8f0", fontSize: 13, fontWeight: 600, cursor: "pointer",
-                display: "flex", justifyContent: "space-between" }}
+              aria-expanded={open}
+              aria-controls={panelId}
+              style={{
+                width: "100%", textAlign: "left", padding: "10px 14px",
+                background: "rgba(255,255,255,.04)",
+                border: "none", color: colors.TEXT, fontSize: 13, fontWeight: 600, cursor: "pointer",
+                display: "flex", justifyContent: "space-between",
+              }}
             >
-              {label} <span style={{ color: "#4d9970" }}>{open ? "▲" : "▼"}</span>
+              {label} <span aria-hidden="true" style={{ color: colors.TEXT_MUTED }}>{open ? "▲" : "▼"}</span>
             </button>
             {open && (
-              <table style={{ width: "100%", borderCollapse: "collapse" }}>
+              <table id={panelId} style={{ width: "100%", borderCollapse: "collapse" }}>
                 <thead>
-                  <tr style={{ background: "#0d3d26" }}>
+                  <tr style={{ background: "rgba(0,0,0,.2)" }}>
                     <th style={thStyle}>Eden Block</th>
                     <th style={thStyle}>MC block (unpainted)</th>
                     <th style={thStyle}>MC block (if painted)</th>
@@ -301,12 +313,5 @@ export function BlockMappingEditor({ mapping, onChange, migrate }: Props) {
 
 const thStyle: React.CSSProperties = {
   padding: "6px 8px", textAlign: "left", fontSize: 11,
-  color: "#4d9970", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em",
+  color: colors.TEXT_MUTED, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em",
 };
-
-function btnStyle(bg: string): React.CSSProperties {
-  return {
-    background: bg, color: "#f1f5f9", border: "none", borderRadius: 6,
-    padding: "6px 12px", fontSize: 12, cursor: "pointer", fontWeight: 600,
-  };
-}

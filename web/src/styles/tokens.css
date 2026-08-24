@@ -1,0 +1,226 @@
+/* Base Design System — "Dark Glass Chrome" — portable CSS tokens.
+   Sourced from ~/design-system-veX-older/tokens.css.
+
+   Retheme by changing ONLY --accent-rgb / --accent-hex below. Everything
+   else derives from those two values plus the fixed neutral scale.
+   Accent here is Eden/Minecraft grass green, matching this project's subject. */
+
+:root {
+  /* --- Retheme these two per project --- */
+  --accent-rgb: 74, 222, 128;    /* comma-separated triplet, used in rgba(var(--accent-rgb), α) */
+  --accent-hex: #4ade80;         /* bright/readable solid variant */
+
+  /* --- Secondary accent: destructive / error --- */
+  --danger-rgb: 248, 113, 113;
+  --danger-hex: #f87171;
+
+  /* --- Neutral scale (rarely needs changing) --- */
+  --bg: #1c1a17;
+  --panel-top: rgb(30, 32, 27);
+  --panel-bottom: rgb(19, 21, 17);
+  --text: #ebe9e7;
+  --text-dim: #dad6d2;
+  --text-muted: #9a9690;
+  --button-top: rgb(40, 54, 46);
+  --button-bottom: rgb(22, 32, 26);
+  --radius: 8px;
+}
+
+/* --- Base page --- */
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+}
+
+/* --- Glass panel: modal bodies, dockable panels --- */
+
+.glass-panel {
+  background: linear-gradient(180deg, var(--panel-top) 0%, var(--panel-bottom) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    inset 0 0 30px rgba(0, 0, 0, 0.35),
+    0 20px 50px rgba(0, 0, 0, 0.5);
+  border-radius: var(--radius);
+}
+
+/* --- Modal backdrop scrim --- */
+
+.glass-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(7, 10, 8, 0.6);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* --- Chrome button: neutral --- */
+
+.chrome-button {
+  background: linear-gradient(180deg, var(--button-top) 0%, var(--button-bottom) 100%);
+  border: none;
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.5),
+    0 0.5px 0.5px rgba(255, 255, 255, 0.15);
+  color: var(--text-dim);
+  border-radius: var(--radius);
+  cursor: pointer;
+  outline: none;
+  transition: filter 150ms ease;
+}
+.chrome-button:hover:not(:disabled) {
+  filter: brightness(1.12);
+}
+.chrome-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+/* --- Chrome button: accent (primary action / active toggle) --- */
+
+.chrome-button-accent {
+  background: linear-gradient(
+    180deg,
+    rgba(var(--accent-rgb), 0.32) 0%,
+    rgba(var(--accent-rgb), 0.1) 100%
+  );
+  border: none;
+  box-shadow:
+    inset 0 0 0 1px var(--accent-hex),
+    0 0.5px 0.5px rgba(255, 255, 255, 0.2);
+  color: var(--text);
+  border-radius: var(--radius);
+  cursor: pointer;
+  outline: none;
+  transition: filter 150ms ease;
+}
+.chrome-button-accent:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+.chrome-button-accent:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+/* Add on top of .chrome-button for a tier-2 accent emphasis without taking
+   over the button's fill. */
+.accent-ring {
+  box-shadow:
+    inset 0 0 0 1px var(--accent-hex),
+    0 0.5px 0.5px rgba(255, 255, 255, 0.2);
+}
+
+/* --- Recessed well: text inputs, selects --- */
+
+.recessed-well {
+  background: rgba(0, 0, 0, 0.35);
+  border: none;
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.4),
+    inset 0 2px 3px rgba(0, 0, 0, 0.35);
+  color: var(--text);
+  border-radius: var(--radius);
+}
+
+/* --- Glass menu / dropdown / context menu --- */
+
+.glass-menu-panel {
+  background: linear-gradient(180deg, rgba(30, 32, 27, 0.95) 0%, rgba(17, 19, 16, 0.95) 100%);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: var(--radius);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+.glass-menu-panel .menu-item:hover {
+  background: rgba(var(--accent-rgb), 0.18);
+}
+
+/* --- Tab strip --- */
+
+.glass-tab {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0.02) 100%);
+  border: none;
+  border-top: 1px solid transparent;
+  cursor: pointer;
+  outline: none;
+}
+.glass-tab.active {
+  background: linear-gradient(
+    180deg,
+    rgba(var(--accent-rgb), 0.3) 0%,
+    rgba(var(--accent-rgb), 0.09) 45%,
+    var(--panel-bottom) 100%
+  );
+  border-top: 1px solid var(--accent-hex);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+/* --- Spinner --- */
+
+.spinner {
+  width: 20px;
+  height: 20px;
+  border: 2px solid rgba(255, 255, 255, 0.08);
+  border-top-color: var(--accent-hex);
+  border-radius: 50%;
+  animation: chrome-spin 0.7s linear infinite;
+}
+
+@keyframes chrome-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* --- Scrollbars --- */
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: rgba(0, 0, 0, 0.25);
+}
+::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, rgba(var(--accent-rgb), 0.35), rgba(var(--accent-rgb), 0.15));
+  border-radius: var(--radius);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, rgba(var(--accent-rgb), 0.55), rgba(var(--accent-rgb), 0.3));
+  background-clip: padding-box;
+}
+* {
+  scrollbar-color: rgba(var(--accent-rgb), 0.35) rgba(0, 0, 0, 0.25);
+  scrollbar-width: thin;
+}
+
+/* --- Focus ring --- */
+
+:focus-visible {
+  outline: 2px solid var(--accent-hex);
+  outline-offset: 1px;
+  border-radius: 3px;
+}
+
+/* --- Reduced motion: kill transitions, keep the spinner alive --- */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

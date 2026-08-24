@@ -2,6 +2,10 @@ import React, { useEffect, useState, useRef } from "react";
 import { DropZone } from "./components/DropZone";
 import { BlockMappingEditor } from "./components/BlockMappingEditor";
 import { BlockMapping } from "./types";
+import {
+  chromeButton, chromeButtonAccent, glassPanel, recessedWell,
+  spinnerStyle, bannerStyle, colors, ACCENT_HEX,
+} from "./styles/designSystem";
 
 type Phase = "idle" | "converting" | "done" | "error";
 
@@ -103,99 +107,160 @@ export default function App() {
     triggerDownload(zipBlob, file.name.replace(/\.eden$/i, "") + "-minecraft.zip");
   };
 
+  const converting = phase === "converting";
+
   return (
-    <div style={{ minHeight: "100vh", padding: "32px 16px", color: "#e2e8f0" }}>
+    <div style={{ minHeight: "100vh", padding: "40px 16px 64px" }}>
       <div style={{ maxWidth: 820, margin: "0 auto" }}>
 
         {/* Header */}
-        <div style={{ marginBottom: 28, textAlign: "center" }}>
-          <h1 style={{ fontSize: 32, fontWeight: 800, color: "#f1f5f9", letterSpacing: "-0.02em", margin: 0 }}>
-            Eden to Minecraft Converter
+        <header style={{ marginBottom: 32, textAlign: "center" }}>
+          <h1 style={{ fontSize: 32, fontWeight: 800, color: colors.TEXT, letterSpacing: "-0.02em", margin: 0 }}>
+            Eden → Minecraft Converter
           </h1>
-          <p style={{ color: "#bbf7d0", marginTop: 8, fontSize: 15 }}>
-            Convert <code style={{ color: "#86efac" }}>.eden</code> worlds to the Java Minecraft 1.12+ format.
+          <p style={{ color: colors.TEXT_MUTED, marginTop: 8, fontSize: 15 }}>
+            Convert <code>.eden</code> worlds to Java Minecraft 1.12 format, entirely in your browser.
           </p>
-        </div>
+        </header>
 
-        {/* WASM loading */}
-        {!wasmReady && (
-          <div style={bannerStyle("#14532d", "#86efac")}>⏳ Loading converter…</div>
-        )}
-
-        <DropZone onFile={handleFile} disabled={!wasmReady || phase === "converting"} />
-
-        <div style={{ marginTop: 16, display: "flex", flexDirection: "column", gap: 6, fontSize: 13, color: "#94a3b8" }}>
-          <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
-            <input
-              type="checkbox"
-              checked={vanillaTerrain}
-              onChange={e => setVanillaTerrain(e.target.checked)}
-              disabled={phase === "converting"}
-            />
-            Fill empty chunks with vanilla Minecraft terrain (default: void)
-          </label>
-          <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
-            <input
-              type="checkbox"
-              checked={fullBright}
-              onChange={e => setFullBright(e.target.checked)}
-              disabled={phase === "converting"}
-            />
-            Fully lit caves and interiors (uncheck to relight on load — slower first load, correct lighting)
-          </label>
-        </div>
-
-        {file && (
-          <div style={{ marginTop: 20, display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
-            <div style={{ flex: 1, color: "#94a3b8", fontSize: 14 }}>
-              📄 <strong style={{ color: "#e2e8f0" }}>{file.name}</strong>{" "}
-              ({(file.size / 1024).toFixed(1)} KB)
+        <main>
+          {/* WASM loading */}
+          {!wasmReady && phase !== "error" && (
+            <div style={bannerStyle("info")} role="status" aria-live="polite">
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
+                <span style={spinnerStyle(16)} aria-hidden="true" />
+                Loading converter…
+              </span>
             </div>
-            <button onClick={handleConvert} disabled={!wasmReady || !fileBytes || phase === "converting"}
-              style={primaryBtn(!wasmReady || !fileBytes || phase === "converting")}>
-              {phase === "converting" ? "Converting…" : "Convert"}
-            </button>
-            {phase === "done" && (
-              <button onClick={handleDownload} style={primaryBtn(false, "#15803d")}>
-                ⬇ Download ZIP
-              </button>
-            )}
-          </div>
-        )}
+          )}
 
-        {status && (
-          <div style={bannerStyle(
-            phase === "error" ? "#3f1e1e" : phase === "done" ? "#14532d" : "#0d3d26",
-            phase === "error" ? "#f87171" : phase === "done" ? "#4ade80" : "#94a3b8",
-          )}>{status}</div>
-        )}
+          <section aria-label="File upload" style={{ marginTop: !wasmReady && phase !== "error" ? 16 : 0 }}>
+            <DropZone onFile={handleFile} disabled={!wasmReady || converting} />
+          </section>
 
-        {phase === "done" && <InstallInstructions />}
-
-        <div style={{ marginTop: 28 }}>
-          <button onClick={() => setShowMapping(v => !v)} style={ghostBtn}>
-            {showMapping ? "▲ Hide" : "▼ Show"} block mapping editor
-          </button>
-        </div>
-        {showMapping && mapping && (
-          <div style={{ marginTop: 16 }}>
-            <BlockMappingEditor
-              mapping={mapping}
-              onChange={setMapping}
-              migrate={json => wasmRef.current!.migrate_mapping_json(json)}
+          <fieldset style={{ marginTop: 20, border: "none", padding: 0, display: "flex", flexDirection: "column", gap: 10 }}>
+            <legend style={{ fontSize: 12, fontWeight: 600, color: colors.TEXT_MUTED, textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 4, padding: 0 }}>
+              Options
+            </legend>
+            <OptionToggle
+              id="opt-vanilla-terrain"
+              checked={vanillaTerrain}
+              onChange={setVanillaTerrain}
+              disabled={converting}
+              label="Fill empty chunks with vanilla Minecraft terrain"
+              hint="Default: void — leaves unconverted chunks empty."
             />
+            <OptionToggle
+              id="opt-full-bright"
+              checked={fullBright}
+              onChange={setFullBright}
+              disabled={converting}
+              label="Fully lit caves and interiors"
+              hint="Uncheck to relight on load instead — slower first load, physically correct lighting."
+            />
+          </fieldset>
+
+          {file && (
+            <div style={{ marginTop: 24, display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
+              <div style={{ ...recessedWell({ padding: "8px 14px", borderRadius: 8 }), flex: 1, minWidth: 200, fontSize: 14, color: colors.TEXT_DIM }}>
+                <span aria-hidden="true">📄</span>{" "}
+                <strong style={{ color: colors.TEXT }}>{file.name}</strong>{" "}
+                <span style={{ color: colors.TEXT_MUTED }}>({(file.size / 1024).toFixed(1)} KB)</span>
+              </div>
+              <button
+                onClick={handleConvert}
+                disabled={!wasmReady || !fileBytes || converting}
+                style={chromeButtonAccent(!wasmReady || !fileBytes || converting, undefined, undefined, { padding: "10px 22px", fontWeight: 700, fontSize: 14 })}
+              >
+                {converting && <span style={spinnerStyle(14, { marginRight: 8, verticalAlign: "-2px" })} aria-hidden="true" />}
+                {converting ? "Converting…" : "Convert"}
+              </button>
+              {phase === "done" && (
+                <button
+                  onClick={handleDownload}
+                  style={chromeButtonAccent(false, undefined, undefined, { padding: "10px 22px", fontWeight: 700, fontSize: 14 })}
+                >
+                  ⬇ Download ZIP
+                </button>
+              )}
+            </div>
+          )}
+
+          {status && (
+            <div
+              style={bannerStyle(phase === "error" ? "error" : phase === "done" ? "success" : "info")}
+              role={phase === "error" ? "alert" : "status"}
+              aria-live={phase === "error" ? "assertive" : "polite"}
+            >
+              {status}
+            </div>
+          )}
+
+          {phase === "done" && <InstallInstructions />}
+
+          <div style={{ marginTop: 32 }}>
+            <button
+              onClick={() => setShowMapping(v => !v)}
+              aria-expanded={showMapping}
+              aria-controls="block-mapping-editor"
+              style={chromeButton(false, { padding: "8px 16px", fontSize: 13 })}
+            >
+              {showMapping ? "▲ Hide" : "▼ Show"} block mapping editor
+            </button>
           </div>
-        )}
+          {showMapping && mapping && (
+            <div id="block-mapping-editor" style={{ marginTop: 16 }}>
+              <BlockMappingEditor
+                mapping={mapping}
+                onChange={setMapping}
+                migrate={json => wasmRef.current!.migrate_mapping_json(json)}
+              />
+            </div>
+          )}
+        </main>
       </div>
     </div>
   );
 }
 
+function OptionToggle({ id, checked, onChange, disabled, label, hint }: {
+  id: string;
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  disabled?: boolean;
+  label: string;
+  hint?: string;
+}) {
+  return (
+    <label
+      htmlFor={id}
+      style={{
+        display: "flex", alignItems: "flex-start", gap: 10,
+        cursor: disabled ? "not-allowed" : "pointer",
+        opacity: disabled ? 0.6 : 1,
+      }}
+    >
+      <input
+        id={id}
+        type="checkbox"
+        checked={checked}
+        onChange={e => onChange(e.target.checked)}
+        disabled={disabled}
+        style={{ marginTop: 3, width: 16, height: 16, accentColor: ACCENT_HEX, flexShrink: 0 }}
+      />
+      <span style={{ fontSize: 13, color: colors.TEXT_DIM, lineHeight: 1.5 }}>
+        {label}
+        {hint && <span style={{ display: "block", color: colors.TEXT_MUTED, fontSize: 12, marginTop: 1 }}>{hint}</span>}
+      </span>
+    </label>
+  );
+}
+
 function InstallInstructions() {
   return (
-    <div style={{ marginTop: 16, background: "#14532d", borderRadius: 10, padding: 16 }}>
-      <div style={{ fontWeight: 700, marginBottom: 8, color: "#e2e8f0" }}>How to install in Minecraft</div>
-      <ol style={{ color: "#94a3b8", fontSize: 13, paddingLeft: 20, lineHeight: 1.9, margin: 0 }}>
+    <div style={{ ...glassPanel({ padding: 20 }), marginTop: 16 }}>
+      <div style={{ fontWeight: 700, marginBottom: 10, color: colors.TEXT }}>How to install in Minecraft</div>
+      <ol style={{ color: colors.TEXT_DIM, fontSize: 13, paddingLeft: 20, lineHeight: 1.9, margin: 0 }}>
         <li>Extract the ZIP — you'll get <code>level.dat</code> and a <code>region/</code> folder.</li>
         <li>Open your Minecraft saves folder: <code>~/.minecraft/saves/</code></li>
         <li>Create a new folder (e.g. <code>MyEdenWorld</code>) and paste everything inside it.</li>
@@ -211,21 +276,3 @@ function triggerDownload(blob: Blob, filename: string) {
   a.download = filename;
   a.click();
 }
-
-function bannerStyle(bg: string, color: string): React.CSSProperties {
-  return { marginTop: 16, padding: "10px 14px", borderRadius: 8, background: bg, color, fontSize: 13 };
-}
-
-function primaryBtn(disabled: boolean, bg = "#15803d"): React.CSSProperties {
-  return {
-    background: disabled ? "#166534" : bg,
-    color: "#f1f5f9", border: "none", borderRadius: 8,
-    padding: "10px 20px", fontWeight: 700, fontSize: 14,
-    cursor: disabled ? "not-allowed" : "pointer", transition: "background 0.15s",
-  };
-}
-
-const ghostBtn: React.CSSProperties = {
-  background: "none", border: "1px solid #1a6b3a", color: "#86efac",
-  borderRadius: 8, padding: "8px 16px", cursor: "pointer", fontSize: 13,
-};

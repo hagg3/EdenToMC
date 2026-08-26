@@ -1,23 +1,36 @@
-import React, { useEffect, useState, useRef } from "react";
+import React, { useEffect, useState, useRef, useCallback, useMemo } from "react";
 import { DropZone } from "./components/DropZone";
 import { BlockMappingEditor } from "./components/BlockMappingEditor";
+import { WorldMap, RegionBox } from "./components/WorldMap";
+import { ReportPanel } from "./components/ReportPanel";
+import { RegionControls } from "./components/RegionControls";
 import { BlockMapping } from "./types";
+import { WorldScanHandle, useWorldScan } from "./hooks/useWorldScan";
 import {
   chromeButton, chromeButtonAccent, glassPanel, recessedWell,
   spinnerStyle, bannerStyle, colors, ACCENT_HEX,
 } from "./styles/designSystem";
 
-type Phase = "idle" | "converting" | "done" | "error";
+type Phase = "idle" | "working" | "done" | "error";
+type ExportFormat = "mc" | "obj" | "vmf" | "json" | "vox";
 
 type WasmModule = {
-  convert: (
-    bytes: Uint8Array,
-    mapping?: string | null,
-    vanillaTerrain?: boolean | null,
-    fullBright?: boolean | null,
-  ) => Uint8Array<ArrayBufferLike>;
+  convert: (bytes: Uint8Array, mappingJson?: string | null, optionsJson?: string | null) => Uint8Array<ArrayBufferLike>;
   migrate_mapping_json: (json: string) => string;
+  default_mapping_json: () => string;
+  paint_colors_json: () => string;
+  max_export_voxels: () => number;
+  scan_world: (bytes: Uint8Array) => WorldScanHandle;
+  export_region: (bytes: Uint8Array, format: string, optionsJson?: string | null) => Uint8Array<ArrayBufferLike>;
 };
+
+const FORMAT_LABELS: { value: ExportFormat; label: string }[] = [
+  { value: "mc", label: "Minecraft world (ZIP)" },
+  { value: "obj", label: "Wavefront OBJ" },
+  { value: "vmf", label: "Source Engine VMF" },
+  { value: "json", label: "JSON block dump" },
+  { value: "vox", label: "MagicaVoxel VOX" },
+];
 
 export default function App() {
   const wasmRef = useRef<WasmModule | null>(null);
@@ -32,6 +45,22 @@ export default function App() {
   const [showMapping, setShowMapping] = useState(false);
   const [vanillaTerrain, setVanillaTerrain] = useState(false);
   const [fullBright, setFullBright] = useState(true);
+  const [paintRgb, setPaintRgb] = useState<[number, number, number][]>([]);
+  const [maxExportVoxels, setMaxExportVoxels] = useState(24_000_000);
+
+  const [format, setFormat] = useState<ExportFormat>("mc");
+  const [region, setRegion] = useState<RegionBox | null>(null);
+  const [mapRgba, setMapRgba] = useState<Uint8Array | null>(null);
+
+  // VMF-only tuning.
+  const [unitsPerBlock, setUnitsPerBlock] = useState(40);
+  const [vmfTextureMode, setVmfTextureMode] = useState<"dev" | "flat">("dev");
+  const [vmfMergeAcrossMaterials, setVmfMergeAcrossMaterials] = useState(false);
+  const [vmfShell, setVmfShell] = useState(false);
+
+  const scanWorldFn = useCallback((bytes: Uint8Array) => wasmRef.current!.scan_world(bytes), []);
+  const { scan, renderMap, mapInfo, report, error: scanError, clear: clearScan } =
+    useWorldScan(wasmReady ? scanWorldFn : null);
 
   useEffect(() => {
     import("./wasm/eden_converter.js").then(async (mod) => {
@@ -43,7 +72,21 @@ export default function App() {
       // behind `converter/src`. A stale bundle surfaces as a missing function at the call
       // site rather than a silently wrong conversion.
       const api = mod as unknown as WasmModule;
-      wasmRef.current = { convert: api.convert, migrate_mapping_json: api.migrate_mapping_json };
+      wasmRef.current = {
+        convert: api.convert,
+        migrate_mapping_json: api.migrate_mapping_json,
+        default_mapping_json: api.default_mapping_json,
+        paint_colors_json: api.paint_colors_json,
+        max_export_voxels: api.max_export_voxels,
+        scan_world: api.scan_world,
+        export_region: api.export_region,
+      };
+      try {
+        setPaintRgb(JSON.parse(api.paint_colors_json()));
+      } catch { /* non-fatal — mapping editor falls back to grey swatches */ }
+      try {
+        setMaxExportVoxels(api.max_export_voxels());
+      } catch { /* keep the mirrored default */ }
       setWasmReady(true);
     }).catch(e => {
       setStatus("Failed to load converter: " + e);
@@ -51,8 +94,31 @@ export default function App() {
     });
   }, []);
 
+  // A freshly scanned world resets the region to "whole world" and (re)renders the map at
+  // the full Z range.
+  useEffect(() => {
+    if (!mapInfo) { setRegion(null); setMapRgba(null); return; }
+    const [cxMin, czMin, cxMax, czMax] = mapInfo.chunk_bbox;
+    const whole: RegionBox = { cx_min: cxMin, cx_max: cxMax, cz_min: czMin, cz_max: czMax, z_min: 0, z_max: mapInfo.world_max_z };
+    setRegion(whole);
+    setMapRgba(renderMap(0, mapInfo.world_max_z));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mapInfo]);
+
+  const lastZRangeRef = useRef<[number, number] | null>(null);
+  const handleRegionChange = useCallback((r: RegionBox) => {
+    setRegion(r);
+    const key: [number, number] = [r.z_min, r.z_max];
+    const prev = lastZRangeRef.current;
+    if (!prev || prev[0] !== key[0] || prev[1] !== key[1]) {
+      lastZRangeRef.current = key;
+      setMapRgba(renderMap(r.z_min, r.z_max));
+    }
+  }, [renderMap]);
+
   const handleFile = async (f: File) => {
     setFile(f); setFileBytes(null); setZipBlob(null); setPhase("idle"); setStatus("Reading file…");
+    clearScan();
 
     // Raw .eden files larger than ~2 GB cannot fit in a browser ArrayBuffer, and
     // even if they could, WASM would OOM duplicating them in linear memory.
@@ -76,6 +142,9 @@ export default function App() {
     try {
       const bytes = new Uint8Array(await f.arrayBuffer());
       setFileBytes(bytes);
+      setStatus("Scanning world…");
+      await new Promise(r => setTimeout(r, 0));
+      scan(bytes);
       setStatus("");
     } catch (e) {
       setPhase("error");
@@ -87,13 +156,44 @@ export default function App() {
     }
   };
 
-  const handleConvert = async () => {
-    if (!fileBytes || !wasmRef.current || !mapping) return;
-    setPhase("converting"); setStatus("Converting — this may take a moment for large worlds…");
+  const capApplies = format !== "mc";
+  const voxelEstimate = useMemo(() => {
+    if (!region) return 0;
+    const w = (region.cx_max - region.cx_min + 1) * 16;
+    const h = (region.cz_max - region.cz_min + 1) * 16;
+    const d = Math.max(0, region.z_max - region.z_min + 1);
+    return w * h * d;
+  }, [region]);
+  const overCap = capApplies && voxelEstimate > maxExportVoxels;
+
+  const handleRun = async () => {
+    if (!fileBytes || !wasmRef.current || !mapping || !region) return;
+    if (overCap) {
+      setPhase("error");
+      setStatus(`Region is too large for ${format.toUpperCase()} export (${voxelEstimate.toLocaleString()} voxels, limit ${maxExportVoxels.toLocaleString()}). Shrink the region on the map first.`);
+      return;
+    }
+    setPhase("working");
+    setStatus(format === "mc" ? "Converting — this may take a moment for large worlds…" : "Exporting…");
     try {
       const bytes = fileBytes;
       await new Promise(r => setTimeout(r, 0));
-      const result = wasmRef.current.convert(bytes, JSON.stringify(mapping), vanillaTerrain, fullBright);
+      let result: Uint8Array<ArrayBufferLike>;
+      if (format === "mc") {
+        const options = { vanilla_terrain: vanillaTerrain, full_bright: fullBright, region };
+        result = wasmRef.current.convert(bytes, JSON.stringify(mapping), JSON.stringify(options));
+      } else if (format === "vmf") {
+        const options = {
+          region,
+          units_per_block: unitsPerBlock,
+          texture_mode: vmfTextureMode,
+          merge_across_materials: vmfMergeAcrossMaterials,
+          include_shell: vmfShell,
+        };
+        result = wasmRef.current.export_region(bytes, "vmf", JSON.stringify(options));
+      } else {
+        result = wasmRef.current.export_region(bytes, format, JSON.stringify({ region }));
+      }
       const blob = new Blob([new Uint8Array(result)], { type: "application/zip" });
       setZipBlob(blob); setPhase("done");
       setStatus(`Done! ${(blob.size / 1024).toFixed(1)} KB zip ready.`);
@@ -104,124 +204,222 @@ export default function App() {
 
   const handleDownload = () => {
     if (!zipBlob || !file) return;
-    triggerDownload(zipBlob, file.name.replace(/\.eden$/i, "") + "-minecraft.zip");
+    const suffix = format === "mc" ? "-minecraft" : `-${format}`;
+    triggerDownload(zipBlob, file.name.replace(/\.eden$/i, "") + suffix + ".zip");
   };
 
-  const converting = phase === "converting";
+  const working = phase === "working";
+  const actionLabel = format === "mc" ? (working ? "Converting…" : "Convert") : (working ? "Exporting…" : "Export");
+
+  const workspaceActive = !!(mapInfo && region);
 
   return (
-    <div style={{ minHeight: "100vh", padding: "40px 16px 64px" }}>
-      <div style={{ maxWidth: 820, margin: "0 auto" }}>
+    <div style={{ minHeight: "100vh", padding: "24px 16px 48px" }}>
+      <div style={{ maxWidth: workspaceActive ? 1280 : 820, margin: "0 auto" }}>
 
         {/* Header */}
-        <header style={{ marginBottom: 32, textAlign: "center" }}>
-          <h1 style={{ fontSize: 32, fontWeight: 800, color: colors.TEXT, letterSpacing: "-0.02em", margin: 0 }}>
+        <header style={{ marginBottom: workspaceActive ? 16 : 32, textAlign: "center" }}>
+          <h1 style={{ fontSize: workspaceActive ? 22 : 32, fontWeight: 800, color: colors.TEXT, letterSpacing: "-0.02em", margin: 0 }}>
             Eden → Minecraft Converter
           </h1>
-          <p style={{ color: colors.TEXT_MUTED, marginTop: 8, fontSize: 15 }}>
-            Convert <code>.eden</code> worlds to Java Minecraft 1.12 format, entirely in your browser.
-          </p>
+          {!workspaceActive && (
+            <p style={{ color: colors.TEXT_MUTED, marginTop: 8, fontSize: 15 }}>
+              Convert <code>.eden</code> worlds to Java Minecraft 1.12 format — or export OBJ, Source VMF, JSON,
+              or VOX geometry for a picked region — entirely in your browser.
+            </p>
+          )}
         </header>
 
-        <main>
-          {/* WASM loading */}
-          {!wasmReady && phase !== "error" && (
-            <div style={bannerStyle("info")} role="status" aria-live="polite">
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
-                <span style={spinnerStyle(16)} aria-hidden="true" />
-                Loading converter…
-              </span>
-            </div>
-          )}
-
-          <section aria-label="File upload" style={{ marginTop: !wasmReady && phase !== "error" ? 16 : 0 }}>
-            <DropZone onFile={handleFile} disabled={!wasmReady || converting} />
-          </section>
-
-          <fieldset style={{ marginTop: 20, border: "none", padding: 0, display: "flex", flexDirection: "column", gap: 10 }}>
-            <legend style={{ fontSize: 12, fontWeight: 600, color: colors.TEXT_MUTED, textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 4, padding: 0 }}>
-              Options
-            </legend>
-            <OptionToggle
-              id="opt-vanilla-terrain"
-              checked={vanillaTerrain}
-              onChange={setVanillaTerrain}
-              disabled={converting}
-              label="Fill empty chunks with vanilla Minecraft terrain"
-              hint="Default: void — leaves unconverted chunks empty."
-            />
-            <OptionToggle
-              id="opt-full-bright"
-              checked={fullBright}
-              onChange={setFullBright}
-              disabled={converting}
-              label="Fully lit caves and interiors"
-              hint="Uncheck to relight on load instead — slower first load, physically correct lighting."
-            />
-          </fieldset>
-
-          {file && (
-            <div style={{ marginTop: 24, display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
-              <div style={{ ...recessedWell({ padding: "8px 14px", borderRadius: 8 }), flex: 1, minWidth: 200, fontSize: 14, color: colors.TEXT_DIM }}>
-                <span aria-hidden="true">📄</span>{" "}
-                <strong style={{ color: colors.TEXT }}>{file.name}</strong>{" "}
-                <span style={{ color: colors.TEXT_MUTED }}>({(file.size / 1024).toFixed(1)} KB)</span>
-              </div>
-              <button
-                onClick={handleConvert}
-                disabled={!wasmReady || !fileBytes || converting}
-                style={chromeButtonAccent(!wasmReady || !fileBytes || converting, undefined, undefined, { padding: "10px 22px", fontWeight: 700, fontSize: 14 })}
-              >
-                {converting && <span style={spinnerStyle(14, { marginRight: 8, verticalAlign: "-2px" })} aria-hidden="true" />}
-                {converting ? "Converting…" : "Convert"}
-              </button>
-              {phase === "done" && (
-                <button
-                  onClick={handleDownload}
-                  style={chromeButtonAccent(false, undefined, undefined, { padding: "10px 22px", fontWeight: 700, fontSize: 14 })}
-                >
-                  ⬇ Download ZIP
-                </button>
-              )}
-            </div>
-          )}
-
-          {status && (
-            <div
-              style={bannerStyle(phase === "error" ? "error" : phase === "done" ? "success" : "info")}
-              role={phase === "error" ? "alert" : "status"}
-              aria-live={phase === "error" ? "assertive" : "polite"}
-            >
-              {status}
-            </div>
-          )}
-
-          {phase === "done" && <InstallInstructions />}
-
-          <div style={{ marginTop: 32 }}>
-            <button
-              onClick={() => setShowMapping(v => !v)}
-              aria-expanded={showMapping}
-              aria-controls="block-mapping-editor"
-              style={chromeButton(false, { padding: "8px 16px", fontSize: 13 })}
-            >
-              {showMapping ? "▲ Hide" : "▼ Show"} block mapping editor
-            </button>
+        {!wasmReady && phase !== "error" && (
+          <div style={bannerStyle("info")} role="status" aria-live="polite">
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
+              <span style={spinnerStyle(16)} aria-hidden="true" />
+              Loading converter…
+            </span>
           </div>
-          {showMapping && mapping && (
-            <div id="block-mapping-editor" style={{ marginTop: 16 }}>
-              <BlockMappingEditor
-                mapping={mapping}
-                onChange={setMapping}
-                migrate={json => wasmRef.current!.migrate_mapping_json(json)}
-              />
+        )}
+
+        {!workspaceActive ? (
+          <main>
+            <section aria-label="File upload" style={{ marginTop: !wasmReady && phase !== "error" ? 16 : 0 }}>
+              <DropZone onFile={handleFile} disabled={!wasmReady || working} />
+            </section>
+            {status && (
+              <div
+                style={bannerStyle(phase === "error" ? "error" : "info")}
+                role={phase === "error" ? "alert" : "status"}
+                aria-live={phase === "error" ? "assertive" : "polite"}
+              >
+                {status}
+              </div>
+            )}
+            {scanError && <div style={bannerStyle("error")} role="alert">{scanError}</div>}
+          </main>
+        ) : (
+          <main style={{ display: "grid", gridTemplateColumns: "1fr 320px", gap: 16, alignItems: "start" }}>
+            {/* Map panel */}
+            <div style={{ ...glassPanel({ padding: 12 }), height: "min(70vh, 720px)", display: "flex", flexDirection: "column" }}>
+              <WorldMap mapInfo={mapInfo!} rgba={mapRgba} region={region!} onRegionChange={handleRegionChange} />
             </div>
-          )}
-        </main>
+
+            {/* Right rail */}
+            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              {report && <ReportPanel report={report} />}
+
+              <div style={{ ...glassPanel({ padding: 14 }) }}>
+                <RegionControls
+                  region={region!}
+                  mapInfo={mapInfo!}
+                  onRegionChange={handleRegionChange}
+                  maxExportVoxels={maxExportVoxels}
+                  capApplies={capApplies}
+                />
+              </div>
+
+              <fieldset style={{ ...glassPanel({ padding: 14 }), border: "none" }}>
+                <legend style={legendStyle}>Options</legend>
+                <OptionToggle
+                  id="opt-vanilla-terrain"
+                  checked={vanillaTerrain}
+                  onChange={setVanillaTerrain}
+                  disabled={working || format !== "mc"}
+                  label="Fill empty chunks with vanilla Minecraft terrain"
+                  hint="Minecraft ZIP only. Default: void — leaves unconverted chunks empty."
+                />
+                <OptionToggle
+                  id="opt-full-bright"
+                  checked={fullBright}
+                  onChange={setFullBright}
+                  disabled={working || format !== "mc"}
+                  label="Fully lit caves and interiors"
+                  hint="Minecraft ZIP only. Uncheck to relight on load instead."
+                />
+                {format === "vmf" && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 8, paddingTop: 8, borderTop: "1px solid rgba(255,255,255,.08)" }}>
+                    <label style={{ fontSize: 12, color: colors.TEXT_DIM, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      Units per block
+                      <input
+                        type="number"
+                        min={1}
+                        value={unitsPerBlock}
+                        onChange={e => setUnitsPerBlock(Math.max(1, Number(e.target.value) || 1))}
+                        style={{ ...recessedWell({ padding: "3px 6px", borderRadius: 4 }), width: 64, fontSize: 12 }}
+                      />
+                    </label>
+                    <label style={{ fontSize: 12, color: colors.TEXT_DIM, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      Texture mode
+                      <select
+                        value={vmfTextureMode}
+                        onChange={e => setVmfTextureMode(e.target.value as "dev" | "flat")}
+                        style={{ ...recessedWell({ padding: "3px 6px", borderRadius: 4 }), fontSize: 12 }}
+                      >
+                        <option value="dev">Dev texture (no sidecar)</option>
+                        <option value="flat">Flat color (writes materials)</option>
+                      </select>
+                    </label>
+                    <OptionToggle
+                      id="opt-vmf-merge"
+                      checked={vmfMergeAcrossMaterials}
+                      onChange={setVmfMergeAcrossMaterials}
+                      disabled={working}
+                      label="Merge across materials"
+                      hint="Fuse adjacent cells into boxes regardless of block type — fewer, bigger brushes."
+                    />
+                    <OptionToggle
+                      id="opt-vmf-shell"
+                      checked={vmfShell}
+                      onChange={setVmfShell}
+                      disabled={working}
+                      label="Add skybox shell"
+                      hint="Wraps the export in a hollow tools/toolsskybox box + sun + spawn."
+                    />
+                  </div>
+                )}
+              </fieldset>
+
+              <div style={{ ...glassPanel({ padding: 14 }) }}>
+                <div style={legendStyle}>Output format</div>
+                <select
+                  value={format}
+                  onChange={e => setFormat(e.target.value as ExportFormat)}
+                  disabled={working}
+                  style={{ ...recessedWell({ padding: "6px 8px", borderRadius: 6 }), width: "100%", fontSize: 13 }}
+                >
+                  {FORMAT_LABELS.map(f => <option key={f.value} value={f.value}>{f.label}</option>)}
+                </select>
+
+                <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+                  <button
+                    onClick={handleRun}
+                    disabled={!wasmReady || !fileBytes || working || overCap}
+                    style={{ ...chromeButtonAccent(!wasmReady || !fileBytes || working || overCap, undefined, undefined, { padding: "10px 18px", fontWeight: 700, fontSize: 13, flex: 1 }) }}
+                  >
+                    {working && <span style={spinnerStyle(14, { marginRight: 8, verticalAlign: "-2px" })} aria-hidden="true" />}
+                    {actionLabel}
+                  </button>
+                  {phase === "done" && (
+                    <button
+                      onClick={handleDownload}
+                      style={chromeButtonAccent(false, undefined, undefined, { padding: "10px 18px", fontWeight: 700, fontSize: 13 })}
+                    >
+                      ⬇
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  onClick={() => { setFile(null); setFileBytes(null); setZipBlob(null); setPhase("idle"); setStatus(""); clearScan(); }}
+                  style={{ ...chromeButton(working, { padding: "6px 12px", fontSize: 12, marginTop: 8, width: "100%" }) }}
+                  disabled={working}
+                >
+                  ← Load a different world
+                </button>
+
+                {status && (
+                  <div
+                    style={{ ...bannerStyle(phase === "error" ? "error" : phase === "done" ? "success" : "info"), marginTop: 12 }}
+                    role={phase === "error" ? "alert" : "status"}
+                    aria-live={phase === "error" ? "assertive" : "polite"}
+                  >
+                    {status}
+                  </div>
+                )}
+                {phase === "done" && format === "mc" && <InstallInstructions />}
+              </div>
+
+              <div>
+                <button
+                  onClick={() => setShowMapping(v => !v)}
+                  aria-expanded={showMapping}
+                  aria-controls="block-mapping-editor"
+                  style={chromeButton(false, { padding: "8px 16px", fontSize: 12, width: "100%" })}
+                >
+                  {showMapping ? "▲ Hide" : "▼ Show"} block mapping editor
+                </button>
+              </div>
+            </div>
+
+            {showMapping && mapping && (
+              <div id="block-mapping-editor" style={{ gridColumn: "1 / -1" }}>
+                <BlockMappingEditor
+                  mapping={mapping}
+                  onChange={setMapping}
+                  migrate={json => wasmRef.current!.migrate_mapping_json(json)}
+                  paintRgb={paintRgb}
+                />
+              </div>
+            )}
+          </main>
+        )}
       </div>
     </div>
   );
 }
+
+const legendStyle: React.CSSProperties = {
+  fontSize: 11, fontWeight: 600, color: colors.TEXT_MUTED, textTransform: "uppercase",
+  letterSpacing: "0.05em", marginBottom: 8,
+};
 
 function OptionToggle({ id, checked, onChange, disabled, label, hint }: {
   id: string;
@@ -238,6 +436,7 @@ function OptionToggle({ id, checked, onChange, disabled, label, hint }: {
         display: "flex", alignItems: "flex-start", gap: 10,
         cursor: disabled ? "not-allowed" : "pointer",
         opacity: disabled ? 0.6 : 1,
+        marginTop: 6,
       }}
     >
       <input
@@ -248,9 +447,9 @@ function OptionToggle({ id, checked, onChange, disabled, label, hint }: {
         disabled={disabled}
         style={{ marginTop: 3, width: 16, height: 16, accentColor: ACCENT_HEX, flexShrink: 0 }}
       />
-      <span style={{ fontSize: 13, color: colors.TEXT_DIM, lineHeight: 1.5 }}>
+      <span style={{ fontSize: 12, color: colors.TEXT_DIM, lineHeight: 1.5 }}>
         {label}
-        {hint && <span style={{ display: "block", color: colors.TEXT_MUTED, fontSize: 12, marginTop: 1 }}>{hint}</span>}
+        {hint && <span style={{ display: "block", color: colors.TEXT_MUTED, fontSize: 11, marginTop: 1 }}>{hint}</span>}
       </span>
     </label>
   );
@@ -258,13 +457,13 @@ function OptionToggle({ id, checked, onChange, disabled, label, hint }: {
 
 function InstallInstructions() {
   return (
-    <div style={{ ...glassPanel({ padding: 20 }), marginTop: 16 }}>
-      <div style={{ fontWeight: 700, marginBottom: 10, color: colors.TEXT }}>How to install in Minecraft</div>
-      <ol style={{ color: colors.TEXT_DIM, fontSize: 13, paddingLeft: 20, lineHeight: 1.9, margin: 0 }}>
+    <div style={{ marginTop: 12, fontSize: 12 }}>
+      <div style={{ fontWeight: 700, marginBottom: 6, color: colors.TEXT }}>How to install in Minecraft</div>
+      <ol style={{ color: colors.TEXT_DIM, fontSize: 12, paddingLeft: 18, lineHeight: 1.8, margin: 0 }}>
         <li>Extract the ZIP — you'll get <code>level.dat</code> and a <code>region/</code> folder.</li>
         <li>Open your Minecraft saves folder: <code>~/.minecraft/saves/</code></li>
-        <li>Create a new folder (e.g. <code>MyEdenWorld</code>) and paste everything inside it.</li>
-        <li>Launch Minecraft 1.12.2 → Singleplayer — the world will appear in the list.</li>
+        <li>Create a new folder and paste everything inside it.</li>
+        <li>Launch Minecraft 1.12.2 → Singleplayer.</li>
       </ol>
     </div>
   );

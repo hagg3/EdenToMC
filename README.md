@@ -30,8 +30,20 @@ Eden world files are typically found on your device at:
 | iOS (via Files app) | `On My iPhone → Eden` |
 | Shared worlds (downloaded) | Usually a `.zip` — extract first, the `.eden` file is inside |
 
-**3. Click Convert, then Download**
-The converter runs locally in your browser. When it finishes, click **Download ZIP** — you'll get a file named `<WorldName>-minecraft.zip`.
+**3. Pick a region (optional) and a format**
+Dropping a file scans the world and opens a workspace: a top-down map of every column the
+world has, a Z-range slider pair, and a report panel (detected format, chunk-size-detection
+rule, column counts, any unmapped block types). Drag out a box on the map — it snaps to the
+16-block chunk grid — to restrict the conversion/export to part of the world; leave it at
+"whole world" to convert everything. Pick an output format: **Minecraft world (ZIP)** (the
+default), or one of four static-geometry exports — **Wavefront OBJ**, **Source Engine VMF**
+(for Hammer/Source games), **JSON block dump**, or **MagicaVoxel VOX** — useful for pulling a
+build out to inspect, 3D-print, or bring into another engine, or for shrinking a huge world
+down to just the part you actually want before converting.
+
+**4. Click Convert (or Export), then Download**
+Everything runs locally in your browser — nothing is uploaded anywhere. When it finishes,
+click the download button to get a ZIP.
 
 ---
 
@@ -137,6 +149,16 @@ implementation roadmap.
 **Coordinate mapping**: the converter recenters the world so the player's position becomes Minecraft chunk (0, 0).
 
 **Colour support**: Eden's 54 paint colours are mapped to Minecraft block families (wool, concrete, stained glass, terracotta). The mapping table is in `converter/src/block_map.rs`.
+
+**Region picker + static-geometry export**: a second path alongside the Minecraft-conversion
+one above, added for the region map/OBJ/VMF/JSON/VOX workflow. `scan_world()` runs one
+streaming pass building a sampled surface digest (`digest.rs`/`scan.rs`) that backs the map
+and its Z-range sliders without re-reading the file per tick; `export_region()` buffers a
+picked (volume-capped) region and hands it to one of four exporters under
+`converter/src/export/` (ported from a sibling project, VuencEdit — see `CLAUDE.md`). Neither
+path touches the Minecraft-writing code above; they're independent all the way down to the
+`Region`/`RegionVoxels` types they share, which are Eden-format concepts, not
+Minecraft-format ones.
 
 ---
 

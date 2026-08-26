@@ -4,14 +4,23 @@
 //! [`WorldWriter`]. Everything between — recentring, the voxel loop, the block map, the
 //! report — exists exactly once, so a fix costs one edit rather than three.
 //!
-//! [`Anvil112`] is deliberately the *only* writer. The trait is a seam for a future
-//! exporter, not an invitation to write one now (see `AUDIT-2026-08-22.md` §4).
+//! [`Anvil112`] is still the *only* [`WorldWriter`] — that part of `AUDIT-2026-08-22.md` §4
+//! is unchanged; nothing added in Phase 9 implements this trait. Phase 9's four new static-
+//! geometry exporters (OBJ/VMF/JSON/VOX, `crate::export`) don't write a Minecraft world at
+//! all, so `WorldWriter` was never the right seam for them — they go through
+//! `export::RegionCollector`/`RegionVoxels` instead, a seam sized for "buffer a bounded
+//! region, then mesh with full neighbour access" rather than "stream one column at a time
+//! into chunk NBT". See `export/mod.rs`'s module doc for why. What *is* superseded is the
+//! older blanket "don't add more exporters" spirit behind that guardrail, not the trait
+//! itself — `WorldWriter` did its job as a seam either way: a second thing entirely could be
+//! added without touching this one.
 
 use crate::anvil::AnvilArchive;
 use crate::block_map::{BlockMapping, CompiledMapping};
 use crate::eden::{anvil_voxel_idx, eden_voxel_idx, ColumnBands, WorldInfo};
+use crate::region::Region;
 use crate::source::ColumnSource;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::io::Write;
 
 /// What a conversion did. Returned by [`convert_columns`]; nothing consumes it yet
@@ -40,12 +49,22 @@ pub struct ConversionReport {
     /// `(eden_block_type, voxel_count)` for types the mapping did not cover — they were
     /// converted to stone. Most frequent first.
     pub unknown_block_types: Vec<(u8, u64)>,
+    /// Columns the source read but [`ConvertOptions::region`] excluded from the output
+    /// (outside its chunk-granular XZ box). 0 when no region is set.
+    pub columns_skipped_by_region: usize,
 }
 
 /// User-facing conversion choices, both already judged in `AUDIT-2026-08-22.md` §2.4/§2.6:
 /// defaults match what a converted-and-loaded world should look like, with the pre-Phase-5
 /// behaviour kept as an opt-in.
-#[derive(Clone, Copy, Debug)]
+///
+/// `#[serde(default)]` (container-level, so it applies per-field via `Default::default()`
+/// for whichever keys are absent) is what lets `convert()`'s `options_json` argument be one
+/// evolving JSON blob instead of a growing list of positional WASM args (Phase 9) — an old
+/// serialized payload, or one missing the new `region` key entirely, still parses to exactly
+/// today's behaviour.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(default)]
 pub struct ConvertOptions {
     /// `false` (default): void/superflat, so absent Eden chunks stay empty instead of
     /// vanilla overworld terrain. `true`: the old `generatorName: "default"` behaviour.
@@ -54,11 +73,16 @@ pub struct ConvertOptions {
     /// 0xFF), so caves need no relight but are unrealistically bright. `false`: no light
     /// arrays, `LightPopulated: 0` — Minecraft relights on load.
     pub full_bright: bool,
+    /// `None` (default): convert the whole world, byte-for-byte identical to pre-Phase-9
+    /// output (`region_tests.rs::region_none_matches_region_covering_everything` pins
+    /// this). `Some`: restrict to the region — chunk-granular in XZ, exact per-voxel in Z
+    /// (see `region.rs`'s doc comment for why the two axes differ).
+    pub region: Option<Region>,
 }
 
 impl Default for ConvertOptions {
     fn default() -> Self {
-        ConvertOptions { vanilla_terrain: false, full_bright: true }
+        ConvertOptions { vanilla_terrain: false, full_bright: true, region: None }
     }
 }
 
@@ -116,6 +140,17 @@ impl WorldWriter for Anvil112 {
             for ex in 0..16usize {
                 for ez in 0..16usize {
                     for ey in 0..16usize {
+                        // ey is Eden's vertical axis here (see eden_voxel_idx's (x, z, y)
+                        // naming, y vertical) — the absolute world z this voxel sits at.
+                        let abs_z = (band * 16 + ey) as i32;
+                        if let Some(region) = &self.options.region {
+                            if !region.contains_z(abs_z) {
+                                // Out-of-range z is air: skip before the block-mapping
+                                // lookup, so it is not counted into unknown_block_types
+                                // either.
+                                continue;
+                            }
+                        }
                         let local_idx = eden_voxel_idx(ex, ez, ey);
                         let block_type = bands.block(band, local_idx);
                         let paint_byte = bands.paint(band, local_idx);
@@ -168,13 +203,31 @@ impl WorldWriter for Anvil112 {
         // recentred (only chunk X/Z are); X/Z go through the same recentre as every block
         // in the world, or spawn would land outside the converted terrain.
         let (player_chunk_x, player_chunk_z) = info.player_chunk();
-        let spawn_x = info.header.home_x as i32 - player_chunk_x * 16;
-        let spawn_z = info.header.home_z as i32 - player_chunk_z * 16;
+        let mut spawn_x = info.header.home_x as i32 - player_chunk_x * 16;
+        let mut spawn_y = info.header.home_y as i32;
+        let mut spawn_z = info.header.home_z as i32 - player_chunk_z * 16;
+        // A region can exclude the player's actual home/spawn position — clamp spawn into
+        // the region (in output/recentred block coords) rather than let it land in void.
+        if let Some(region) = &self.options.region {
+            let out_min_x = (region.cx_min - player_chunk_x) * 16;
+            let out_max_x = (region.cx_max - player_chunk_x) * 16 + 15;
+            let out_min_z = (region.cz_min - player_chunk_z) * 16;
+            let out_max_z = (region.cz_max - player_chunk_z) * 16 + 15;
+            spawn_x = spawn_x.clamp(out_min_x, out_max_x);
+            spawn_z = spawn_z.clamp(out_min_z, out_max_z);
+            // `+ 1`: a spawn *height* legitimately sits one above the topmost block (standing
+            // on the surface), so a region whose z range exactly spans every block still must
+            // not clip a spawn that was standing on the region's own top block — that would
+            // make `region: None` vs. a fully block-covering region diverge (region_tests.rs's
+            // `region_none_matches_region_covering_everything`), even though no block was
+            // excluded.
+            spawn_y = spawn_y.clamp(region.z_min, region.z_max + 1);
+        }
         let level_dat = crate::level_dat::build_level_dat(
             &info.header.name,
             info.header.seed,
             spawn_x,
-            info.header.home_y as i32,
+            spawn_y,
             spawn_z,
             self.options.vanilla_terrain,
         );
@@ -185,15 +238,33 @@ impl WorldWriter for Anvil112 {
 }
 
 /// Walk every column of `src` through `writer`, recentring on the player's column.
+///
+/// `region`, when set, restricts *emitted* columns to its chunk-granular XZ box —
+/// `Region::contains_column` is checked against the column's *absolute* Eden chunk
+/// coordinates (`entry.cx`/`cz`, before recentring). The Z filter lives inside
+/// `Anvil112::write_column` instead, since it needs the region on `ConvertOptions`, not
+/// here; see `region.rs`'s doc comment for why the two axes are filtered in different
+/// places. The source still walks past an excluded column instead of the loop breaking —
+/// skipping a `for_each_column` callback does not affect the source's own offset tracking
+/// for later columns (see `eden.rs`'s `WorldInfo::readable_bytes`), so this is safe, unlike
+/// prefiltering `WorldInfo::columns` would be.
 pub fn convert_columns<S: ColumnSource + ?Sized, W: WorldWriter>(
     src: &mut S,
     writer: &mut W,
+    region: Option<&Region>,
 ) -> Result<ConversionReport, String> {
     let (player_chunk_x, player_chunk_z) = src.info().player_chunk();
 
     let mut sections_written = 0usize;
     let mut columns_empty = 0usize;
+    let mut columns_skipped_by_region = 0usize;
     let stats = src.for_each_column(&mut |entry, bands| {
+        if let Some(region) = region {
+            if !region.contains_column(entry.cx, entry.cz) {
+                columns_skipped_by_region += 1;
+                return;
+            }
+        }
         // Chunks are re-centred on the player's column, so output region filenames are
         // a function of `pos` as well as of the Eden chunk coordinates.
         let written = writer.write_column(entry.cx - player_chunk_x, entry.cz - player_chunk_z, bands);
@@ -218,6 +289,7 @@ pub fn convert_columns<S: ColumnSource + ?Sized, W: WorldWriter>(
         player_chunk_x,
         player_chunk_z,
         unknown_block_types: writer.unknown_block_types(),
+        columns_skipped_by_region,
     })
 }
 
@@ -227,8 +299,9 @@ pub fn convert_source<S: ColumnSource + ?Sized>(
     mapping: BlockMapping,
     options: ConvertOptions,
 ) -> Result<(Vec<u8>, ConversionReport), String> {
+    let region = options.region;
     let mut writer = Anvil112::new(&mapping, options)?;
-    let report = convert_columns(src, &mut writer)?;
+    let report = convert_columns(src, &mut writer, region.as_ref())?;
     let files = writer.into_files(src.info())?;
     Ok((package_zip(files)?, report))
 }

@@ -4,6 +4,10 @@ converter/target/
 # Node
 web/node_modules/
 web/dist/
+desktop/node_modules/
+desktop/dist/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
 
 # Wasm build artifacts tracked in src/wasm are intentional
 

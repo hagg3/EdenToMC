@@ -44,7 +44,7 @@ fn level_dat_decodes_and_has_expected_fields() {
         .column(1, 0, flat_column(3))
         .build();
 
-    let zip = convert(&data, None, None, None).expect("conversion should succeed");
+    let zip = convert(&data, None, None).expect("conversion should succeed");
     let level_dat_gz = read_zip_entry(&zip, "level.dat");
 
     let mut decoder = flate2::read::GzDecoder::new(&level_dat_gz[..]);
@@ -74,7 +74,7 @@ fn legacy_64z_multi_produces_expected_regions() {
         .creature_block(200)
         .build();
 
-    let zip = convert(&data, None, None, None).expect("conversion should succeed");
+    let zip = convert(&data, None, None).expect("conversion should succeed");
     let regions = region_files(&zip);
 
     // All three columns are within chunk (0,0)'s region after recentring on the
@@ -92,7 +92,7 @@ fn new_dawn_256z_produces_regions() {
         .column(1, 0, flat_column(4))
         .build();
 
-    let zip = convert(&data, None, None, None).expect("conversion should succeed");
+    let zip = convert(&data, None, None).expect("conversion should succeed");
     assert_eq!(region_files(&zip), vec!["region/r.0.0.mca".to_string()]);
 }
 
@@ -108,7 +108,7 @@ fn legacy_single_chunk_produces_a_region() {
         .column(0, 0, flat_column(2))
         .build();
 
-    let zip = convert(&data, None, None, None).expect("conversion should succeed");
+    let zip = convert(&data, None, None).expect("conversion should succeed");
     assert_eq!(
         region_files(&zip),
         vec!["region/r.0.0.mca".to_string()],
@@ -133,7 +133,7 @@ fn golden_legacy_64z_multi() {
         .column(0, 1, flat_column(8))
         .creature_block(200)
         .build();
-    let zip = convert(&data, None, None, None).expect("conversion should succeed");
+    let zip = convert(&data, None, None).expect("conversion should succeed");
     // Golden hash moved in Phase 5: chunk-level DataVersion, spawn from `home`, void
     // generator by default, hoisted region/ directory entry (CLAUDE.md Phase 5).
     assert_eq!(hash_output_zip(&zip), 0xc6873aaa591fcc7, "golden output changed for legacy_64z_multi");
@@ -148,7 +148,7 @@ fn golden_new_dawn_256z() {
         .column(0, 0, flat_column(2))
         .column(1, 0, flat_column(4))
         .build();
-    let zip = convert(&data, None, None, None).expect("conversion should succeed");
+    let zip = convert(&data, None, None).expect("conversion should succeed");
     // Golden hash moved in Phase 5 — see golden_legacy_64z_multi.
     assert_eq!(hash_output_zip(&zip), 0xfafd39b6f4da34a4, "golden output changed for new_dawn_256z");
 }
@@ -157,7 +157,7 @@ fn golden_new_dawn_256z() {
 fn golden_broken_terrain() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../broken-terrain-535608.eden");
     let data = std::fs::read(path).expect("broken-terrain-535608.eden should be present in repo root");
-    let zip = convert(&data, None, None, None).expect("conversion should succeed");
+    let zip = convert(&data, None, None).expect("conversion should succeed");
     // Golden hash moved in Phase 5 — see golden_legacy_64z_multi.
     assert_eq!(hash_output_zip(&zip), 0xcd930e29ea338827, "golden output changed for broken-terrain-535608.eden");
 }
@@ -171,11 +171,11 @@ fn golden_broken_terrain() {
 // test that should have existed before they were ever copied.
 
 fn assert_all_paths_agree(eden_bytes: &[u8], label: &str) {
-    let raw = convert(eden_bytes, None, None, None).unwrap_or_else(|e| panic!("{label}: raw path failed: {e:?}"));
+    let raw = convert(eden_bytes, None, None).unwrap_or_else(|e| panic!("{label}: raw path failed: {e:?}"));
     let zipped = zip_wrap(eden_bytes, "world.eden");
-    let zip_out = convert(&zipped, None, None, None).unwrap_or_else(|e| panic!("{label}: ZIP path failed: {e:?}"));
+    let zip_out = convert(&zipped, None, None).unwrap_or_else(|e| panic!("{label}: ZIP path failed: {e:?}"));
     let gzipped = gz_wrap(eden_bytes);
-    let gz_out = convert(&gzipped, None, None, None).unwrap_or_else(|e| panic!("{label}: gzip path failed: {e:?}"));
+    let gz_out = convert(&gzipped, None, None).unwrap_or_else(|e| panic!("{label}: gzip path failed: {e:?}"));
 
     let (h_raw, h_zip, h_gz) = (
         hash_output_zip(&raw),

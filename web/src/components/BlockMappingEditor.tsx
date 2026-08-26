@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import {
   BlockMapping, BlockEntry, BlockRef, PaintedFamily, blockKey, blockLabel,
-  EDEN_BLOCK_NAMES, MC_BLOCK_OPTIONS, PAINTED_FAMILIES, EDEN_PAINT_COLORS,
+  EDEN_BLOCK_NAMES, MC_BLOCK_OPTIONS, PAINTED_FAMILIES, PAINT_LABELS,
 } from "../types";
 import { chromeButton, chromeButtonAccent, recessedWell, colors, ACCENT_HEX, DANGER_HEX } from "../styles/designSystem";
 
@@ -10,7 +10,17 @@ interface Props {
   onChange: (m: BlockMapping) => void;
   /** Runs an imported mapping through the converter's own migration (`migrate_mapping_json`). */
   migrate?: (json: string) => string;
+  /**
+   * `colors::PAINT_RGB` from the converter (`paint_colors_json()`), index 0 = the no-paint
+   * sentinel, 1–54 = the game's paint colours — see `types.ts`'s `PAINT_LABELS` doc comment
+   * for why RGB no longer lives in this file. Falls back to plain grey swatches if the WASM
+   * module hasn't finished loading yet (shouldn't normally happen — this panel only renders
+   * once `mapping` itself, also WASM-sourced, is available).
+   */
+  paintRgb?: [number, number, number][];
 }
+
+const FALLBACK_RGB: [number, number, number] = [128, 128, 128];
 
 /** Look a block state up by its key, for turning a `<select>` value back into a state. */
 const OPTIONS_BY_KEY = new Map(MC_BLOCK_OPTIONS.map(o => [blockKey(o.block), o.block]));
@@ -56,14 +66,15 @@ const GROUP_LABELS: [string, number[]][] = [
   ["New Blocks (2026-08 update)", [112,113,114,115,116,117,118,119,120,121,122,123,124,125,126,127]],
 ];
 
-function PaintOverrideRow({ paintByte, block, onUpdate, onRemove }: {
+function PaintOverrideRow({ paintByte, block, paintRgb, onUpdate, onRemove }: {
   paintByte: number;
   block: BlockRef;
+  paintRgb: [number, number, number][];
   onUpdate: (b: BlockRef) => void;
   onRemove: () => void;
 }) {
-  const color = EDEN_PAINT_COLORS[paintByte - 1];
-  const [r, g, b] = color.rgb;
+  const label = PAINT_LABELS[paintByte - 1] ?? `Paint ${paintByte}`;
+  const [r, g, b] = paintRgb[paintByte] ?? FALLBACK_RGB;
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 4 }}>
       <span aria-hidden="true" style={{
@@ -71,13 +82,13 @@ function PaintOverrideRow({ paintByte, block, onUpdate, onRemove }: {
         background: `rgb(${r},${g},${b})`, boxShadow: "inset 0 0 0 1px rgba(0,0,0,.4)",
       }} />
       <span style={{ color: colors.TEXT_MUTED, fontSize: 11, minWidth: 100, flexShrink: 0 }}>
-        {paintByte} – {color.label}
+        {paintByte} – {label}
       </span>
       <span aria-hidden="true" style={{ color: colors.TEXT_MUTED, fontSize: 11 }}>→</span>
-      <BlockSelect value={block} onChange={onUpdate} style={{ flex: 1 }} ariaLabel={`Block for paint ${paintByte} – ${color.label}`} />
+      <BlockSelect value={block} onChange={onUpdate} style={{ flex: 1 }} ariaLabel={`Block for paint ${paintByte} – ${label}`} />
       <button
         onClick={onRemove}
-        aria-label={`Remove override for paint ${paintByte} – ${color.label}`}
+        aria-label={`Remove override for paint ${paintByte} – ${label}`}
         style={{
           background: "none", border: "none", color: DANGER_HEX, cursor: "pointer",
           fontSize: 14, padding: "0 2px", lineHeight: 1, flexShrink: 0,
@@ -87,8 +98,9 @@ function PaintOverrideRow({ paintByte, block, onUpdate, onRemove }: {
   );
 }
 
-function AddOverrideRow({ existingKeys, onAdd }: {
+function AddOverrideRow({ existingKeys, paintRgb, onAdd }: {
   existingKeys: Set<number>;
+  paintRgb: [number, number, number][];
   onAdd: (paintByte: number, block: BlockRef) => void;
 }) {
   const [paintByte, setPaintByte] = useState<number>(() => {
@@ -105,6 +117,7 @@ function AddOverrideRow({ existingKeys, onAdd }: {
     const next = availablePaints.find(p => p !== paintByte && !existingKeys.has(p));
     if (next) setPaintByte(next);
   };
+  void paintRgb; // swatch colour is shown per-row elsewhere; kept as a prop for symmetry/future use
 
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 6, paddingTop: 6, borderTop: "1px solid rgba(255,255,255,.08)" }}>
@@ -114,10 +127,9 @@ function AddOverrideRow({ existingKeys, onAdd }: {
         onChange={e => setPaintByte(Number(e.target.value))}
         style={{ ...selectStyle, width: 160, flexShrink: 0 }}
       >
-        {availablePaints.map(p => {
-          const c = EDEN_PAINT_COLORS[p - 1];
-          return <option key={p} value={p}>{p} – {c.label}</option>;
-        })}
+        {availablePaints.map(p => (
+          <option key={p} value={p}>{p} – {PAINT_LABELS[p - 1] ?? `Paint ${p}`}</option>
+        ))}
       </select>
       <span aria-hidden="true" style={{ color: colors.TEXT_MUTED, fontSize: 11 }}>→</span>
       <BlockSelect value={block} onChange={setBlock} style={{ flex: 1 }} ariaLabel="Block for new paint override" />
@@ -128,9 +140,10 @@ function AddOverrideRow({ existingKeys, onAdd }: {
   );
 }
 
-function BlockRow({ edenId, entry, onUpdate }: {
+function BlockRow({ edenId, entry, paintRgb, onUpdate }: {
   edenId: number;
   entry: BlockEntry;
+  paintRgb: [number, number, number][];
   onUpdate: (e: BlockEntry) => void;
 }) {
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -203,12 +216,14 @@ function BlockRow({ edenId, entry, onUpdate }: {
                   key={paintByte}
                   paintByte={paintByte}
                   block={block}
+                  paintRgb={paintRgb}
                   onUpdate={b => setOverride(paintByte, b)}
                   onRemove={() => removeOverride(paintByte)}
                 />
               ))}
             <AddOverrideRow
               existingKeys={new Set(Object.keys(paintColors).map(Number))}
+              paintRgb={paintRgb}
               onAdd={setOverride}
             />
           </td>
@@ -224,11 +239,16 @@ const selectStyle: React.CSSProperties = {
   width: "100%",
 };
 
-export function BlockMappingEditor({ mapping, onChange, migrate }: Props) {
+export function BlockMappingEditor({ mapping, onChange, migrate, paintRgb }: Props) {
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({ "Core Blocks": true });
+  const rgb = paintRgb ?? [];
 
   const update = (id: number, entry: BlockEntry) => {
-    onChange({ blocks: { ...mapping.blocks, [String(id)]: entry } });
+    // Bug fix (Phase 9): this used to omit `mapping.version`, so an edited mapping exported
+    // without its schema version — round-tripping it back through `migrate_mapping_json`
+    // would still work (an absent version is treated as the pre-Phase-6 schema and migrated),
+    // but the exported file silently lost the version tag it came in with.
+    onChange({ version: mapping.version, blocks: { ...mapping.blocks, [String(id)]: entry } });
   };
 
   const exportJson = () => {
@@ -299,7 +319,7 @@ export function BlockMappingEditor({ mapping, onChange, migrate }: Props) {
                   {ids.map(id => {
                     const entry = mapping.blocks[String(id)];
                     if (!entry) return null;
-                    return <BlockRow key={id} edenId={id} entry={entry} onUpdate={e => update(id, e)} />;
+                    return <BlockRow key={id} edenId={id} entry={entry} paintRgb={rgb} onUpdate={e => update(id, e)} />;
                   })}
                 </tbody>
               </table>

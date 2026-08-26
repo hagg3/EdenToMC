@@ -275,7 +275,7 @@ fn a_new_format_world_produces_non_stone_blocks() {
         })
         .build();
 
-    let zip = convert(&data, None, None, None).expect("conversion should succeed");
+    let zip = convert(&data, None, None).expect("conversion should succeed");
     let mca = read_zip_entry(&zip, "region/r.0.0.mca");
     let ids = section_block_ids(&mca);
     for (i, block_type) in (112u8..=127).enumerate() {

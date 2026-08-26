@@ -119,7 +119,7 @@ fn aj_zip_header_is_version_4() {
 #[ignore = "78 MB inflated + full conversion — run with `cargo test --release -- --ignored`"]
 fn aj_zip_converts_to_a_world() {
     let Some(zip_bytes) = tester("AJ-Legacy64z.eden.zip") else { return };
-    let out = convert(&zip_bytes, None, None, None).expect("AJ.eden should convert via the ZIP path");
+    let out = convert(&zip_bytes, None, None).expect("AJ.eden should convert via the ZIP path");
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&out[..])).expect("output zip");
     let names: Vec<String> = (0..archive.len())
         .map(|i| archive.by_index(i).unwrap().name().to_string())
@@ -283,7 +283,7 @@ fn max_sections_in_any_region(world_zip: &[u8]) -> usize {
 #[test]
 fn golden_blockmap_wip() {
     let Some(data) = tester("a-BlockmapWIP-Legacy64z.eden") else { return };
-    let out = convert(&data, None, None, None).expect("BlockmapWIP should convert");
+    let out = convert(&data, None, None).expect("BlockmapWIP should convert");
     // Golden hash moved in Phase 6: the block mapping changed (painted natural blocks,
     // fluid levels, 112–127). Phase 5 moved it before that.
     assert_eq!(hash_output_zip(&out), 0x68499a06fe88a23c, "golden output changed for a-BlockmapWIP-Legacy64z.eden");
@@ -293,7 +293,7 @@ fn golden_blockmap_wip() {
 #[ignore = "78 MB inflated — run with `cargo test --release -- --ignored`"]
 fn golden_aj_zip() {
     let Some(data) = tester("AJ-Legacy64z.eden.zip") else { return };
-    let out = convert(&data, None, None, None).expect("AJ should convert");
+    let out = convert(&data, None, None).expect("AJ should convert");
     // Golden hash moved in Phase 6 — see golden_blockmap_wip.
     assert_eq!(hash_output_zip(&out), 0x5c62e8c3404158f9, "golden output changed for AJ-Legacy64z.eden.zip");
 }
@@ -302,7 +302,7 @@ fn golden_aj_zip() {
 #[ignore = "279 MB world — run with `cargo test --release -- --ignored`"]
 fn golden_diane() {
     let Some(data) = tester("Diane-NewDawn256z.eden") else { return };
-    let out = convert(&data, None, None, None).expect("Diane should convert");
+    let out = convert(&data, None, None).expect("Diane should convert");
     // Golden hash moved in Phase 6 — see golden_blockmap_wip.
     assert_eq!(hash_output_zip(&out), 0xef2dd02cb944de4d, "golden output changed for Diane-NewDawn256z.eden");
 }

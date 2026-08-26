@@ -37,6 +37,23 @@ cd web && npx tsc && npx vite build         # → web/dist/
 
 `export PATH="$HOME/.cargo/bin:$PATH"` if the Rust toolchain isn't on PATH.
 
+⚠️ **`wasm32-unknown-unknown` needs a rustup toolchain, not Homebrew's `rustc`** (which has
+no wasm32 std). If `~/.rustup/toolchains/<...>/bin` was populated by extracting an archive
+(e.g. with an unzip GUI tool rather than `rustup` itself), macOS may tag every binary in it
+`com.apple.quarantine`. On a **sandboxed/offline** machine that can reach general HTTPS but
+not Apple's Gatekeeper verification endpoints specifically, the *first* invocation of a
+quarantined binary doesn't fail — it **hangs forever at process startup** (visibly stuck at
+`_dyld_start`, 0% CPU, indistinguishable from a network-idle wait), which reads exactly like
+"wasm-pack/cargo is stuck resolving something" and is easy to mistake for a `cargo metadata`
+network hang. Fix: `xattr -dr com.apple.quarantine <toolchain-dir>` (recursive — the
+attribute is per-file, not per-directory). If a plain binary still hangs after that, the
+same class of check can also trigger off other install-provenance metadata; copying the
+toolchain to a path with no such attributes at all (e.g. `cp -R <toolchain> /tmp/rust &&
+xattr -cr /tmp/rust`) is the reliable fallback and is what actually unblocked the Phase 9
+WASM rebuild in this repo's history — earlier phases' "could not verify `wasm-pack build` in
+this environment" notes were almost certainly hitting this same issue, not a genuine missing
+wasm32 target.
+
 CI (`.github/workflows/pages.yml`, `release.yml`) builds the WASM and the site only.
 The committed `web/src/wasm/` bundle is rebuilt by CI on push, but **not** by
 `npm run dev` — rebuild it locally when iterating on Rust.
@@ -45,7 +62,7 @@ The committed `web/src/wasm/` bundle is rebuilt by CI on push, but **not** by
 
 | File | Purpose |
 |---|---|
-| `lib.rs` | WASM entry points `convert()` / `default_mapping_json()`, and container detection (gzip magic → ZIP EOCD → raw) |
+| `lib.rs` | WASM entry points `convert()` / `default_mapping_json()` / `scan_world()` / `export_region()` / `paint_colors_json()` / `max_export_voxels()`, container detection (gzip magic → ZIP EOCD → raw, factored into `open_source`/`AnySource`) |
 | `eden.rs` | `.eden` format: `EdenHeader::parse`, directory parsing, chunk-size detection, `ColumnBands` |
 | `source.rs` | `ColumnSource`: `SliceSource` (raw) and `StreamSource<O: StreamOpener>` (ZIP, gzip) |
 | `pipeline.rs` | The one conversion loop: `convert_columns`, `WorldWriter`/`Anvil112`, `ConversionReport`, `package_zip` |
@@ -54,6 +71,11 @@ The committed `web/src/wasm/` bundle is rebuilt by CI on push, but **not** by
 | `nbt.rs` | Big-endian NBT writer + zlib helper |
 | `anvil.rs` | Chunk NBT + `.mca` region packing (4 KiB sectors) |
 | `level_dat.rs` | `level.dat` (gzip NBT, `DataVersion` 1343) |
+| `colors.rs` *(Phase 9)* | `BLOCK_RGB`/`PAINT_RGB`/`BLOCK_PAINT_SCALE`/`block_color`, ported from VuencEdit — the one colour table for the map renderer, OBJ materials, and VMF materials |
+| `region.rs` *(Phase 9)* | `Region` — chunk-granular XZ, block-granular Z sub-volume, shared by region-restricted conversion and every static-geometry export |
+| `digest.rs` *(Phase 9)* | `WorldDigest` (sampled per-band-top surface summary) + `render_map` — the region-picker map's backing store, built once per scan and reused across every Z-slider tick |
+| `scan.rs` *(Phase 9)* | `scan_source` — one streaming pass building a `WorldDigest`, mirroring `pipeline::convert_columns`'s column walk but sampling instead of converting |
+| `export/` *(Phase 9)* | `mod.rs` (`RegionVoxels`/`RegionCollector`/`MAX_EXPORT_VOXELS`), `obj.rs`, `vmf.rs`, `json.rs`, `vox.rs` — the four static-geometry exporters, ported from VuencEdit's `export.rs`/`vmf_export.rs` |
 
 ### Pipeline
 
@@ -275,13 +297,42 @@ replace a slope with a solid cube, and the shape is worth more than the hue.
 - **`eden::HEADER_SIZE` is 192**, used by every path, and it is load-bearing in the stream
   readers (`read_exact(192)` then `skip(directory_offset - 192)`). The old `228` constant
   is gone.
-- **`Anvil112` is the only `WorldWriter`, deliberately.** The trait is a seam so a second
-  exporter is additive; writing one is explicitly *not* on the roadmap (audit §4).
+- **`Anvil112` is still the only `WorldWriter`** — that half of the old "deliberately" line
+  is unchanged; nothing added in Phase 9 implements the trait. What *is* superseded is the
+  broader "don't add more exporters" spirit that line used to carry: Phase 9 added four
+  (OBJ/VMF/JSON/VOX, `converter/src/export/`), deliberately **not** through `WorldWriter` —
+  none of them write a Minecraft world, so the trait was never the right seam for them. See
+  `export/mod.rs`'s module doc and `pipeline.rs`'s top doc comment for the full reasoning.
+  They go through `export::RegionCollector`/`RegionVoxels` instead — buffer a bounded region
+  in one streaming pass, then mesh with full neighbour access, which `WorldWriter`'s
+  one-column-at-a-time shape can't give a face-culling/greedy-meshing exporter.
+- **`convert()`'s `options_json` param (Phase 9) is the boundary's one evolving-JSON-blob
+  idiom, now used twice.** `ConvertOptions` (`vanilla_terrain`, `full_bright`, `region`)
+  derives `Deserialize` with a container-level `#[serde(default)]`, so an absent key, an
+  absent object, or an old serialized payload missing `region` entirely all still parse to
+  today's defaults — this is what let `region` get added without another positional
+  WASM-boundary parameter. `export_region()`'s `options_json` (→ `ExportOptions`) is the same
+  idiom, except `region` is *required* there (no whole-world default makes sense for a
+  volume-capped static export — see `export::MAX_EXPORT_VOXELS`'s doc comment).
+- **`WorldScan` (Phase 9, `lib.rs`) is the one documented exception to the free-functions-
+  only WASM boundary** every other export here follows. A scanned world's digest is tens of
+  MB and can't be re-serialized to JSON on every Z-slider tick, so `scan_world()` returns a
+  stateful class handle instead (`.report_json()` / `.map_info_json()` / `.render_map(zMin,
+  zMax)`). ⚠️ **`wasm-bindgen` does not free it for you** — the JS side must call `.free()`
+  before replacing it with a new scan or on unmount, or the old scan's WASM memory leaks.
+  `web/src/hooks/useWorldScan.ts` is the one place that obligation is discharged; any new
+  caller of `scan_world()` must go through that hook rather than calling it directly.
 - **Streaming is input-only.** `AnvilArchive` holds every region in memory until
   `into_files()`, then re-deflates already-zlib-compressed payloads into another in-memory
   ZIP, which JS copies again into a `Blob`. Don't add to the output-side memory load.
 - **`convert()` runs on the main thread** — no Web Worker, no progress, no cancel. The
-  `setTimeout(0)` in `App.tsx` does not yield *during* the call.
+  `setTimeout(0)` in `App.tsx` does not yield *during* the call. Same for `export_region()`
+  and `scan_world()` (Phase 9) — neither got a Worker either.
+- **`web/src/wasm/`'s regenerated `.gitignore`**: `wasm-pack build` writes a `.gitignore`
+  containing a bare `*` into its `--out-dir` by default, which — since this directory is
+  committed, not gitignored (see "Build commands" above) — would silently stop every future
+  `git add` from picking up bundle changes. Delete that file after every local
+  `wasm-pack build` before committing; it is not tracked and should not be.
 - **The release profile is `opt-level = "z"` with `wasm-opt` disabled.** Measured: a 74 MB
   world converts in 1.3 s, so this is fine; don't "optimise" it without measuring.
 - **Tests live in `converter/tests/`** (`fixtures.rs`, `golden.rs`, `parse_tests.rs`,

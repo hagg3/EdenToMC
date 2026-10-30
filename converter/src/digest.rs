@@ -220,6 +220,32 @@ pub fn render_map(d: &WorldDigest, z_min: i32, z_max: i32) -> MapImage {
     MapImage { width, height, rgba }
 }
 
+/// The Eden block type shown at each map pixel for `[z_min, z_max]` — same raster and same
+/// visibility rule as [`render_map`], one byte per pixel, `0` where the pixel is transparent.
+/// Lets the web map overlay orientation arrows on directional tops (Stage O.3) without
+/// re-deriving which band is visible.
+pub fn render_ids(d: &WorldDigest, z_min: i32, z_max: i32) -> Vec<u8> {
+    let (cx_min, cz_min, cx_max, cz_max) = d.chunk_bbox;
+    let grid = d.grid_side();
+    let chunks_x = (cx_max - cx_min + 1).max(0) as u32;
+    let chunks_z = (cz_max - cz_min + 1).max(0) as u32;
+    let width = chunks_x * grid;
+    let mut ids = vec![0u8; (width * chunks_z * grid) as usize];
+    for cz_off in 0..chunks_z {
+        for cx_off in 0..chunks_x {
+            let (cx, cz) = (cx_min + cx_off as i32, cz_min + cz_off as i32);
+            for sy in 0..grid {
+                for sx in 0..grid {
+                    if let Some((bt, _, _)) = d.visible_at(cx, cz, sx, sy, z_min, z_max) {
+                        ids[((cz_off * grid + sy) * width + cx_off * grid + sx) as usize] = bt;
+                    }
+                }
+            }
+        }
+    }
+    ids
+}
+
 /// Topmost solid voxel's local-to-band z (`0..16`) in `bands`' band `band`, or `255` if the
 /// band has no solid voxel at this in-band `(ex, ez)` column. Shared by `scan.rs`'s per-column
 /// loop.

@@ -33,6 +33,7 @@ pub const DIRECTORY_READ_LIMIT: u64 = 4 * 1024 * 1024;
 /// | 132 | u8[16] | `skycolors` |
 /// | 148 | i32 | `goldencubes` |
 /// | 152 | char[40] | reserved |
+#[derive(Clone)]
 pub struct EdenHeader {
     pub seed: i32,
     /// Player position. Eden's middle component is the height, so `player_y` is the
@@ -136,6 +137,7 @@ pub fn is_chunk_coord(c: i32) -> bool {
 /// Everything the converter needs to know about a world before it reads any column data.
 /// Shared by every input container — the slice-backed reader and both stream readers
 /// build this from the same two byte ranges (header, directory region).
+#[derive(Clone)]
 pub struct WorldInfo {
     pub header: EdenHeader,
     /// Accepted column rows, deduplicated by `(cx, cz)` and sorted by file offset so

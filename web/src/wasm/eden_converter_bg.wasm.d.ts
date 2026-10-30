@@ -8,9 +8,13 @@ export const export_region: (a: number, b: number, c: number, d: number, e: numb
 export const known_block_names_json: () => [number, number];
 export const max_export_voxels: () => number;
 export const migrate_mapping_json: (a: number, b: number) => [number, number, number, number];
+export const orientation_table_json: () => [number, number];
 export const paint_colors_json: () => [number, number];
+export const registry_json: () => [number, number];
 export const scan_world: (a: number, b: number) => [number, number, number];
+export const worldscan_inspect_column: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
 export const worldscan_map_info_json: (a: number) => [number, number];
+export const worldscan_render_ids: (a: number, b: number, c: number) => [number, number];
 export const worldscan_render_map: (a: number, b: number, c: number) => [number, number];
 export const worldscan_report_json: (a: number) => [number, number];
 export const __wbindgen_externrefs: WebAssembly.Table;

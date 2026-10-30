@@ -2,10 +2,12 @@ import React, { useEffect, useState, useRef, useCallback, useMemo } from "react"
 import { DropZone } from "./components/DropZone";
 import { BlockMappingEditor } from "./components/BlockMappingEditor";
 import { WorldMap, RegionBox } from "./components/WorldMap";
+import { parseOrientationTable, type OrientationEntry } from "./lib/orientationGlyphs";
 import { ReportPanel } from "./components/ReportPanel";
+import { ColumnInspector } from "./components/ColumnInspector";
 import { RegionControls } from "./components/RegionControls";
 import { BlockMapping } from "./types";
-import { WorldScanHandle, useWorldScan } from "./hooks/useWorldScan";
+import { WorldScanHandle, useWorldScan, type ColumnInspection } from "./hooks/useWorldScan";
 import {
   chromeButton, chromeButtonAccent, glassPanel, recessedWell,
   spinnerStyle, bannerStyle, colors, ACCENT_HEX,
@@ -21,6 +23,7 @@ type WasmModule = {
   paint_colors_json: () => string;
   max_export_voxels: () => number;
   scan_world: (bytes: Uint8Array) => WorldScanHandle;
+  orientation_table_json: () => string;
   export_region: (bytes: Uint8Array, format: string, optionsJson?: string | null) => Uint8Array<ArrayBufferLike>;
 };
 
@@ -44,13 +47,17 @@ export default function App() {
   const [mapping, setMapping] = useState<BlockMapping | null>(null);
   const [showMapping, setShowMapping] = useState(false);
   const [vanillaTerrain, setVanillaTerrain] = useState(false);
-  const [fullBright, setFullBright] = useState(true);
   const [paintRgb, setPaintRgb] = useState<[number, number, number][]>([]);
   const [maxExportVoxels, setMaxExportVoxels] = useState(24_000_000);
 
   const [format, setFormat] = useState<ExportFormat>("mc");
   const [region, setRegion] = useState<RegionBox | null>(null);
   const [mapRgba, setMapRgba] = useState<Uint8Array | null>(null);
+  const [orientations, setOrientations] = useState<OrientationEntry[]>([]);
+  const [mapIds, setMapIds] = useState<Uint8Array | null>(null);
+  const [inspectAt, setInspectAt] = useState<{ x: number; y: number } | null>(null);
+  const [inspection, setInspection] = useState<ColumnInspection | null>(null);
+  const [inspectError, setInspectError] = useState<string | null>(null);
 
   // VMF-only tuning.
   const [unitsPerBlock, setUnitsPerBlock] = useState(40);
@@ -59,7 +66,7 @@ export default function App() {
   const [vmfShell, setVmfShell] = useState(false);
 
   const scanWorldFn = useCallback((bytes: Uint8Array) => wasmRef.current!.scan_world(bytes), []);
-  const { scan, renderMap, mapInfo, report, error: scanError, clear: clearScan } =
+  const { scan, renderMap, renderIds, inspectColumn, mapInfo, report, error: scanError, clear: clearScan } =
     useWorldScan(wasmReady ? scanWorldFn : null);
 
   useEffect(() => {
@@ -79,8 +86,12 @@ export default function App() {
         paint_colors_json: api.paint_colors_json,
         max_export_voxels: api.max_export_voxels,
         scan_world: api.scan_world,
+        orientation_table_json: api.orientation_table_json,
         export_region: api.export_region,
       };
+      try {
+        setOrientations(parseOrientationTable(api.orientation_table_json()));
+      } catch { /* non-fatal — the map just draws no arrows */ }
       try {
         setPaintRgb(JSON.parse(api.paint_colors_json()));
       } catch { /* non-fatal — mapping editor falls back to grey swatches */ }
@@ -97,13 +108,28 @@ export default function App() {
   // A freshly scanned world resets the region to "whole world" and (re)renders the map at
   // the full Z range.
   useEffect(() => {
-    if (!mapInfo) { setRegion(null); setMapRgba(null); return; }
+    if (!mapInfo) { setRegion(null); setMapRgba(null); setMapIds(null); return; }
     const [cxMin, czMin, cxMax, czMax] = mapInfo.chunk_bbox;
     const whole: RegionBox = { cx_min: cxMin, cx_max: cxMax, cz_min: czMin, cz_max: czMax, z_min: 0, z_max: mapInfo.world_max_z };
     setRegion(whole);
     setMapRgba(renderMap(0, mapInfo.world_max_z));
+    setMapIds(mapInfo.step === 1 ? renderIds(0, mapInfo.world_max_z) : null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mapInfo]);
+
+  // Column inspector (O.4): re-read on a new click, and again when the mapping changes so the
+  // "→ Minecraft" results track the editor. A new scan clears the inspected spot.
+  useEffect(() => {
+    if (!inspectAt || !fileBytes) { setInspection(null); setInspectError(null); return; }
+    try {
+      setInspection(inspectColumn(fileBytes, inspectAt.x, inspectAt.y, mapping ? JSON.stringify(mapping) : null));
+      setInspectError(null);
+    } catch (e) {
+      setInspection(null);
+      setInspectError(String(e));
+    }
+  }, [inspectAt, fileBytes, mapping, inspectColumn]);
+  useEffect(() => { setInspectAt(null); }, [mapInfo]);
 
   const lastZRangeRef = useRef<[number, number] | null>(null);
   const handleRegionChange = useCallback((r: RegionBox) => {
@@ -113,8 +139,9 @@ export default function App() {
     if (!prev || prev[0] !== key[0] || prev[1] !== key[1]) {
       lastZRangeRef.current = key;
       setMapRgba(renderMap(r.z_min, r.z_max));
+      setMapIds(mapInfo?.step === 1 ? renderIds(r.z_min, r.z_max) : null);
     }
-  }, [renderMap]);
+  }, [renderMap, renderIds, mapInfo]);
 
   const handleFile = async (f: File) => {
     setFile(f); setFileBytes(null); setZipBlob(null); setPhase("idle"); setStatus("Reading file…");
@@ -180,7 +207,7 @@ export default function App() {
       await new Promise(r => setTimeout(r, 0));
       let result: Uint8Array<ArrayBufferLike>;
       if (format === "mc") {
-        const options = { vanilla_terrain: vanillaTerrain, full_bright: fullBright, region };
+        const options = { vanilla_terrain: vanillaTerrain, region };
         result = wasmRef.current.convert(bytes, JSON.stringify(mapping), JSON.stringify(options));
       } else if (format === "vmf") {
         const options = {
@@ -259,11 +286,24 @@ export default function App() {
           <main style={{ display: "grid", gridTemplateColumns: "1fr 320px", gap: 16, alignItems: "start" }}>
             {/* Map panel */}
             <div style={{ ...glassPanel({ padding: 12 }), height: "min(70vh, 720px)", display: "flex", flexDirection: "column" }}>
-              <WorldMap mapInfo={mapInfo!} rgba={mapRgba} region={region!} onRegionChange={handleRegionChange} />
+              <WorldMap
+                mapInfo={mapInfo!} rgba={mapRgba} ids={mapIds} orientations={orientations}
+                region={region!} onRegionChange={handleRegionChange}
+                onInspect={(x, y) => setInspectAt({ x, y })} marker={inspectAt}
+              />
             </div>
 
             {/* Right rail */}
             <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              {inspectAt && (
+                <ColumnInspector
+                  inspection={inspection}
+                  error={inspectError}
+                  orientations={orientations}
+                  paintRgb={paintRgb}
+                  onClose={() => setInspectAt(null)}
+                />
+              )}
               {report && <ReportPanel report={report} />}
 
               <div style={{ ...glassPanel({ padding: 14 }) }}>
@@ -285,14 +325,6 @@ export default function App() {
                   disabled={working || format !== "mc"}
                   label="Fill empty chunks with vanilla Minecraft terrain"
                   hint="Minecraft ZIP only. Default: void — leaves unconverted chunks empty."
-                />
-                <OptionToggle
-                  id="opt-full-bright"
-                  checked={fullBright}
-                  onChange={setFullBright}
-                  disabled={working || format !== "mc"}
-                  label="Fully lit caves and interiors"
-                  hint="Minecraft ZIP only. Uncheck to relight on load instead."
                 />
                 {format === "vmf" && (
                   <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 8, paddingTop: 8, borderTop: "1px solid rgba(255,255,255,.08)" }}>

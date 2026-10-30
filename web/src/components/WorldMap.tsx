@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState, useCallback } from "react";
+import React, { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import type { MapInfo } from "../hooks/useWorldScan";
+import type { OrientationEntry } from "../lib/orientationGlyphs";
 import { colors, recessedWell, ACCENT_HEX } from "../styles/designSystem";
 
 /** Mirrors the converter's `Region` (snake_case — matches the WASM JSON boundary directly,
@@ -17,11 +18,28 @@ interface Props {
   mapInfo: MapInfo;
   /** Raw RGBA bytes, `mapInfo.width * mapInfo.height * 4` long, or null while (re)rendering. */
   rgba: Uint8Array | null;
+  /** Eden block type per pixel (same raster as `rgba`), only supplied at step 1; drives arrows. */
+  ids?: Uint8Array | null;
+  orientations?: OrientationEntry[];
   region: RegionBox;
   onRegionChange: (r: RegionBox) => void;
+  /** A click (no drag) outside select mode inspects that block column (Stage O.4). Absolute
+   * Eden block coordinates; `y` is the second horizontal axis (map-down = south). */
+  onInspect?: (x: number, y: number) => void;
+  /** The inspected column, outlined on the map. */
+  marker?: { x: number; y: number } | null;
 }
 
 const EDGE_HIT_PX = 8; // screen pixels
+/** A press that moves less than this (screen px) before release is a click, not a drag. */
+const CLICK_SLOP_PX = 4;
+/** Arrows appear once one map pixel (one block at step 1) is at least this many screen pixels. */
+const ARROW_MIN_PX = 10;
+
+/** Unit vectors in map space (x east, y south = map-down); north is map-up. */
+const DIR_VEC: Record<string, [number, number]> = {
+  N: [0, -1], NE: [1, -1], E: [1, 0], SE: [1, 1], S: [0, 1], SW: [-1, 1], W: [-1, 0], NW: [-1, -1],
+};
 
 type DragMode =
   | { kind: "pan"; startX: number; startY: number; startTx: number; startTy: number }
@@ -40,7 +58,7 @@ type DragMode =
  * rectangle rather than a freeform one; that's meant to make the coarseness visible rather
  * than a surprise once a conversion runs.
  */
-export function WorldMap({ mapInfo, rgba, region, onRegionChange }: Props) {
+export function WorldMap({ mapInfo, rgba, ids, orientations, region, onRegionChange, onInspect, marker }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const bitmapRef = useRef<ImageBitmap | null>(null);
@@ -49,8 +67,16 @@ export function WorldMap({ mapInfo, rgba, region, onRegionChange }: Props) {
   const [selectMode, setSelectMode] = useState(false);
   const [transform, setTransform] = useState({ scale: 1, tx: 0, ty: 0 });
   const dragRef = useRef<DragMode>(null);
+  /** Where the current press started, to tell a click from a drag on release. */
+  const pressRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   const regionRef = useRef(region);
   regionRef.current = region;
+
+  const dirById = useMemo(() => {
+    const m = new Map<number, string>();
+    for (const o of orientations ?? []) if (o.direction) m.set(o.id, o.direction);
+    return m;
+  }, [orientations]);
 
   const grid = mapInfo.step > 0 ? 16 / mapInfo.step : 16;
   const [bxMin, bzMin] = [mapInfo.chunk_bbox[0], mapInfo.chunk_bbox[1]];
@@ -124,6 +150,45 @@ export function WorldMap({ mapInfo, rgba, region, onRegionChange }: Props) {
       ctx.drawImage(bitmapRef.current, 0, 0);
     }
 
+    // Orientation arrows (O.3): step-1 maps only, and only when zoomed in far enough to read,
+    // drawn for the visible viewport's pixels. Arrow points the way the block's Eden direction
+    // points (ramp: toward its high edge; north = map-up).
+    if (ids && mapInfo.step === 1 && scale >= ARROW_MIN_PX && dirById.size > 0) {
+      const x0 = Math.max(0, Math.floor(-tx / scale));
+      const y0 = Math.max(0, Math.floor(-ty / scale));
+      const x1 = Math.min(mapInfo.width, Math.ceil((cw - tx) / scale));
+      const y1 = Math.min(mapInfo.height, Math.ceil((ch - ty) / scale));
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      for (let y = y0; y < y1; y++) {
+        for (let x = x0; x < x1; x++) {
+          const dir = dirById.get(ids[y * mapInfo.width + x]);
+          if (!dir) continue;
+          const [dx, dy] = DIR_VEC[dir];
+          const len = Math.hypot(dx, dy);
+          const ux = dx / len, uy = dy / len;
+          const cx = x + 0.5, cy = y + 0.5, r = 0.36, h = 0.2;
+          const tipX = cx + ux * r, tipY = cy + uy * r;
+          const tailX = cx - ux * r, tailY = cy - uy * r;
+          const arrow = () => {
+            ctx.beginPath();
+            ctx.moveTo(tailX, tailY);
+            ctx.lineTo(tipX, tipY);
+            ctx.moveTo(tipX - ux * h - uy * h, tipY - uy * h + ux * h);
+            ctx.lineTo(tipX, tipY);
+            ctx.lineTo(tipX - ux * h + uy * h, tipY - uy * h - ux * h);
+            ctx.stroke();
+          };
+          ctx.strokeStyle = "rgba(0,0,0,0.75)";
+          ctx.lineWidth = 3 / scale;
+          arrow();
+          ctx.strokeStyle = "#fff";
+          ctx.lineWidth = 1.5 / scale;
+          arrow();
+        }
+      }
+    }
+
     // Region box overlay, in raster-pixel space (chunk coords * grid).
     const r = regionRef.current;
     const rx0 = (r.cx_min - bxMin) * grid;
@@ -135,7 +200,22 @@ export function WorldMap({ mapInfo, rgba, region, onRegionChange }: Props) {
     ctx.fillStyle = "rgba(74,222,128,0.10)";
     ctx.fillRect(rx0, rz0, rx1 - rx0, rz1 - rz0);
     ctx.strokeRect(rx0, rz0, rx1 - rx0, rz1 - rz0);
-  }, [transform, grid, bxMin, bzMin, bitmapReady]);
+
+    // Inspected column (O.4): one block is 1/step raster pixels; keep the outline at least
+    // ~10 screen px so it stays findable when zoomed out.
+    if (marker) {
+      const step = mapInfo.step || 1;
+      const cx = (marker.x - bxMin * 16 + 0.5) / step;
+      const cy = (marker.y - bzMin * 16 + 0.5) / step;
+      const half = Math.max(0.5 / step, 5 / scale);
+      ctx.lineWidth = 3 / scale;
+      ctx.strokeStyle = "rgba(0,0,0,0.8)";
+      ctx.strokeRect(cx - half, cy - half, half * 2, half * 2);
+      ctx.lineWidth = 1.5 / scale;
+      ctx.strokeStyle = "#fff";
+      ctx.strokeRect(cx - half, cy - half, half * 2, half * 2);
+    }
+  }, [transform, grid, bxMin, bzMin, bitmapReady, ids, dirById, mapInfo.step, mapInfo.width, mapInfo.height, marker]);
 
   useEffect(() => { draw(); }, [draw]);
   useEffect(() => {
@@ -201,6 +281,7 @@ export function WorldMap({ mapInfo, rgba, region, onRegionChange }: Props) {
 
   const onPointerDown = (e: React.PointerEvent) => {
     (e.target as Element).setPointerCapture(e.pointerId);
+    pressRef.current = { x: e.clientX, y: e.clientY, moved: false };
     const { x, y } = screenToWorld(e.clientX, e.clientY);
 
     if (selectMode) {
@@ -224,6 +305,8 @@ export function WorldMap({ mapInfo, rgba, region, onRegionChange }: Props) {
   };
 
   const onPointerMove = (e: React.PointerEvent) => {
+    const press = pressRef.current;
+    if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) >= CLICK_SLOP_PX) press.moved = true;
     const drag = dragRef.current;
     if (!drag) {
       // Hover cursor feedback only.
@@ -274,7 +357,19 @@ export function WorldMap({ mapInfo, rgba, region, onRegionChange }: Props) {
 
   const onPointerUp = (e: React.PointerEvent) => {
     (e.target as Element).releasePointerCapture(e.pointerId);
+    const drag = dragRef.current;
+    const press = pressRef.current;
     dragRef.current = null;
+    pressRef.current = null;
+    // A click that would have panned or moved the box inspects instead. Drawing and edge
+    // resizing keep their meaning even without movement.
+    if (onInspect && press && !press.moved && (drag?.kind === "pan" || drag?.kind === "move")) {
+      const { x, y } = screenToWorld(e.clientX, e.clientY);
+      if (x >= 0 && y >= 0 && x < mapInfo.width && y < mapInfo.height) {
+        const step = mapInfo.step || 1;
+        onInspect(bxMin * 16 + Math.floor(x * step), bzMin * 16 + Math.floor(y * step));
+      }
+    }
   };
 
   const resetWholeWorld = () => {
@@ -305,7 +400,7 @@ export function WorldMap({ mapInfo, rgba, region, onRegionChange }: Props) {
           Whole world
         </button>
         <span style={{ fontSize: 11, color: colors.TEXT_MUTED }}>
-          Scroll to zoom · drag to pan · {selectMode ? "drag to draw a region" : "drag the box or its edges to adjust it"}
+          Scroll to zoom · drag to pan · {selectMode ? "drag to draw a region" : "drag the box or its edges to adjust it · click to inspect a column"}
         </span>
       </div>
       <div

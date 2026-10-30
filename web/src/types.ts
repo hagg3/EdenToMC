@@ -96,10 +96,10 @@ export const EDEN_BLOCK_NAMES: Record<number, string> = {
   28: "Wood Ramp S", 29: "Wood Ramp W", 30: "Wood Ramp N", 31: "Wood Ramp E",
   32: "Shingle Ramp S", 33: "Shingle Ramp W", 34: "Shingle Ramp N", 35: "Shingle Ramp E",
   36: "Ice Ramp S", 37: "Ice Ramp W", 38: "Ice Ramp N", 39: "Ice Ramp E",
-  40: "Stone Side S", 41: "Stone Side W", 42: "Stone Side N", 43: "Stone Side E",
-  44: "Wood Side S", 45: "Wood Side W", 46: "Wood Side N", 47: "Wood Side E",
-  48: "Shingle Side S", 49: "Shingle Side W", 50: "Shingle Side N", 51: "Shingle Side E",
-  52: "Ice Side S", 53: "Ice Side W", 54: "Ice Side N", 55: "Ice Side E",
+  40: "Stone Corner SE", 41: "Stone Corner SW", 42: "Stone Corner NW", 43: "Stone Corner NE",
+  44: "Wood Corner SE", 45: "Wood Corner SW", 46: "Wood Corner NW", 47: "Wood Corner NE",
+  48: "Shingle Corner SE", 49: "Shingle Corner SW", 50: "Shingle Corner NW", 51: "Shingle Corner NE",
+  52: "Ice Corner SE", 53: "Ice Corner SW", 54: "Ice Corner NW", 55: "Ice Corner NE",
   56: "Shingle", 57: "Gradient / Neon", 58: "Glass",
   59: "Water (3/4)", 60: "Water (1/2)", 61: "Water (1/4)",
   62: "Lava (3/4)", 63: "Lava (1/2)", 64: "Lava (1/4)",
@@ -118,14 +118,10 @@ export const EDEN_BLOCK_NAMES: Record<number, string> = {
   // 112–127 arrived with the 2026-08 game update. Their real names are unknown — the
   // reference game source stops at 111 — so they are listed by the block each one reuses
   // the appearance of (VuencEdit's donor table).
-  112: "New Block 112 (Stone)", 113: "New Block 113 (Dirt)",
-  114: "New Block 114 (Sand)", 115: "New Block 115 (Leaves)",
-  116: "New Block 116 (Trunk)", 117: "New Block 117 (Wood)",
-  118: "New Block 118 (Brick)", 119: "New Block 119 (Slate)",
-  120: "New Block 120 (Ice)", 121: "New Block 121 (Cloud)",
-  122: "New Block 122 (Water)", 123: "New Block 123 (Fence)",
-  124: "New Block 124 (Lava)", 125: "New Block 125 (Steel)",
-  126: "New Block 126 (Golden Cube)", 127: "New Block 127 (Lightbox)",
+  112: "Ore Sand", 113: "Space Stone", 114: "Carpet", 115: "Snakeskin",
+  116: "Obsidian", 117: "Cheese", 118: "Space Dirt", 119: "Space Grass",
+  120: "Moss", 121: "Dark Matter", 122: "Space Sand", 123: "Snow",
+  124: "Moonrock", 125: "Basalt", 126: "Dark Tile", 127: "Algae",
 };
 
 /**
@@ -148,6 +144,22 @@ const STAIR_OPTIONS: { label: string; block: McBlockState }[] =
       block: { name, properties: { facing } },
     })),
   );
+
+/**
+ * Oak door halves. 1.12 needs a lower half with an upper half directly above it; a lone
+ * half converts to air (and is counted in the report). Lower halves carry the facing, the
+ * upper half the hinge — Eden's doors 66–69 face S/W/N/E like ramps, 70 is the top.
+ */
+const DOOR_OPTIONS: { label: string; block: McBlockState }[] = [
+  ...STAIR_FACINGS.map(([facing, short]) => ({
+    label: `Oak Door, bottom (${short})`,
+    block: { name: "minecraft:wooden_door", properties: { half: "lower", facing } },
+  })),
+  {
+    label: "Oak Door, top",
+    block: { name: "minecraft:wooden_door", properties: { half: "upper", hinge: "left" } },
+  },
+];
 
 /**
  * The blocks the picker offers. Every entry must be a state `converter/src/mc112.rs`
@@ -187,7 +199,7 @@ export const MC_BLOCK_OPTIONS: { label: string; block: McBlockState }[] = [
   { label: "Mossy Cobblestone", block: { name: "minecraft:mossy_cobblestone" } },
   { label: "Obsidian", block: { name: "minecraft:obsidian" } },
   { label: "Diamond Block", block: { name: "minecraft:diamond_block" } },
-  { label: "Oak Door", block: { name: "minecraft:wooden_door" } },
+  ...DOOR_OPTIONS,
   { label: "Ladder", block: { name: "minecraft:ladder" } },
   { label: "Ice", block: { name: "minecraft:ice" } },
   { label: "Oak Fence", block: { name: "minecraft:fence" } },
@@ -203,6 +215,18 @@ export const MC_BLOCK_OPTIONS: { label: string; block: McBlockState }[] = [
   { label: "Sea Lantern", block: { name: "minecraft:sea_lantern" } },
   { label: "Carpet (white)", block: { name: "minecraft:carpet" } },
   { label: "White Concrete", block: { name: "minecraft:concrete" } },
+  { label: "Sponge", block: { name: "minecraft:sponge" } },
+  { label: "Snow Block", block: { name: "minecraft:snow" } },
+  { label: "End Stone", block: { name: "minecraft:end_stone" } },
+  { label: "Prismarine", block: { name: "minecraft:prismarine" } },
+  { label: "Red Sandstone", block: { name: "minecraft:red_sandstone" } },
+  { label: "Coarse Dirt", block: { name: "minecraft:dirt", properties: { variant: "coarse_dirt" } } },
+  { label: "Andesite", block: { name: "minecraft:stone", properties: { variant: "andesite" } } },
+  { label: "Gray Terracotta", block: { name: "minecraft:stained_hardened_clay", properties: { color: "gray" } } },
+  { label: "Brown Terracotta", block: { name: "minecraft:stained_hardened_clay", properties: { color: "brown" } } },
+  { label: "Orange Terracotta", block: { name: "minecraft:stained_hardened_clay", properties: { color: "orange" } } },
+  { label: "Cyan Wool", block: { name: "minecraft:wool", properties: { color: "cyan" } } },
+  { label: "Purple Concrete", block: { name: "minecraft:concrete", properties: { color: "purple" } } },
   ...STAIR_OPTIONS,
 ];
 

@@ -12,17 +12,38 @@
  * does NOT free this for you**: the JS side must call `.free()` on the object before
  * replacing it with a new scan (loading a second world without doing so leaks the first).
  * `web/src/hooks/useWorldScan.ts` is where that obligation is discharged.
+ *
+ * Since O.4 it also keeps the world's directory and, for ZIP/gzip, a seek index, so
+ * `inspect_column` can re-read one column without a full re-stream. It does **not** keep the
+ * file: the caller passes the same bytes back in, and a cheap fingerprint check refuses
+ * different ones.
  */
 export class WorldScan {
     private constructor();
     free(): void;
     [Symbol.dispose](): void;
     /**
+     * Column inspector (Stage O.4): block column `(x, y)` in absolute Eden block coordinates
+     * (`y` = the second horizontal axis), top-down, as JSON ([`inspect::ColumnInspection`]).
+     * `eden_bytes` must be the file this scan was built from. `mapping_json` is the mapping
+     * to resolve Minecraft blocks with (absent = the default mapping), so the result tracks
+     * the user's edits.
+     *
+     * Raw worlds: a slice read. ZIP/gzip: resumes from the nearest seek checkpoint, so at
+     * most [`seek::CHECKPOINT_INTERVAL`] bytes are inflated per call.
+     */
+    inspect_column(eden_bytes: Uint8Array, x: number, y: number, mapping_json?: string | null): string;
+    /**
      * Raster dimensions the map canvas should allocate, plus enough context (`step`,
      * `chunk_bbox`, `world_max_z`) for the web app to map a click back to Eden chunk
      * coordinates and size the Z-range sliders.
      */
     map_info_json(): string;
+    /**
+     * Eden block type per map pixel (`width * height` bytes, `0` = empty) for the same
+     * range — the map's orientation-arrow overlay reads this (Stage O.3).
+     */
+    render_ids(z_min: number, z_max: number): Uint8Array;
     /**
      * Re-render the map for `[z_min, z_max]` (inclusive), from the cached digest — no
      * `.eden` re-read. Returns raw RGBA bytes, `width * height * 4` long (see
@@ -87,6 +108,12 @@ export function max_export_voxels(): number;
 export function migrate_mapping_json(mapping_json: string): string;
 
 /**
+ * The orientation table (Stage O.1) as JSON: per directional Eden id, its shape, family,
+ * compass direction (north = map-up) and solid sides. See `orientation.rs`.
+ */
+export function orientation_table_json(): string;
+
+/**
  * The paint colour palette (`colors::PAINT_RGB`, index 0 = no-paint sentinel, 1–54 = the
  * game's paint colours) as JSON `[[r,g,b], ...]`. Added in Phase 9 (region-picker + export
  * work) so the web app's swatch palette has one home — `colors.rs` — rather than a second,
@@ -95,9 +122,18 @@ export function migrate_mapping_json(mapping_json: string): string;
 export function paint_colors_json(): string;
 
 /**
+ * The full Minecraft 1.12 registry (R.1) as JSON: one record per block, by its current
+ * flattened name — `{name, legacy: {id, name}, properties, category, shapes, tags, rgb,
+ * top_rgb}` (`working/rules-engine-plan-2026-10-30.md` §4.5). `properties` lists only what
+ * 1.12 can store; `rgb` is `null` until `tools/gen_colors.py` has been run. Will replace
+ * [`known_block_names_json`] once the picker moves over (U.3).
+ */
+export function registry_json(): string;
+
+/**
  * Scan a `.eden` world's surface into a [`WorldScan`] handle, for the region-picker map.
- * Runs the *same* container-detection ladder as `convert()` (via `open_source`) so raw/ZIP/
- * gzip worlds are all scannable, not just raw ones.
+ * Runs the *same* container-detection ladder as `convert()` (via `open_indexed_source`) so
+ * raw/ZIP/gzip worlds are all scannable, not just raw ones.
  */
 export function scan_world(eden_bytes: Uint8Array): WorldScan;
 
@@ -112,9 +148,13 @@ export interface InitOutput {
     readonly known_block_names_json: () => [number, number];
     readonly max_export_voxels: () => number;
     readonly migrate_mapping_json: (a: number, b: number) => [number, number, number, number];
+    readonly orientation_table_json: () => [number, number];
     readonly paint_colors_json: () => [number, number];
+    readonly registry_json: () => [number, number];
     readonly scan_world: (a: number, b: number) => [number, number, number];
+    readonly worldscan_inspect_column: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
     readonly worldscan_map_info_json: (a: number) => [number, number];
+    readonly worldscan_render_ids: (a: number, b: number, c: number) => [number, number];
     readonly worldscan_render_map: (a: number, b: number, c: number) => [number, number];
     readonly worldscan_report_json: (a: number) => [number, number];
     readonly __wbindgen_externrefs: WebAssembly.Table;

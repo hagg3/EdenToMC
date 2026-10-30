@@ -1,8 +1,7 @@
 import React from "react";
 import type { ScanReport } from "../hooks/useWorldScan";
 import { colors, recessedWell } from "../styles/designSystem";
-
-const EDEN_BLOCK_NAME_FALLBACK = (id: number) => `Block ${id}`;
+import { EDEN_BLOCK_NAMES } from "../types";
 
 interface Props {
   report: ScanReport;
@@ -31,7 +30,7 @@ export function ReportPanel({ report }: Props) {
           </div>
           {report.unknown_block_types.slice(0, 8).map(([type, count]) => (
             <div key={type} style={{ display: "flex", justifyContent: "space-between", color: colors.TEXT_DIM, padding: "1px 0" }}>
-              <span>{EDEN_BLOCK_NAME_FALLBACK(type)}</span>
+              <span>{EDEN_BLOCK_NAMES[type] ?? `Block ${type}`}</span>
               <span style={{ color: colors.TEXT_MUTED }}>{count.toLocaleString()} voxels</span>
             </div>
           ))}

@@ -206,6 +206,11 @@ impl<O: StreamOpener> StreamSource<O> {
 
         Ok(StreamSource { opener, info })
     }
+
+    /// Give the opener back, e.g. to take the seek index an `IndexedOpener` recorded.
+    pub fn into_opener(self) -> O {
+        self.opener
+    }
 }
 
 impl<O: StreamOpener> ColumnSource for StreamSource<O> {

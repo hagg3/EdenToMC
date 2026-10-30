@@ -285,8 +285,9 @@ fn golden_blockmap_wip() {
     let Some(data) = tester("a-BlockmapWIP-Legacy64z.eden") else { return };
     let out = convert(&data, None, None).expect("BlockmapWIP should convert");
     // Golden hash moved in Phase 6: the block mapping changed (painted natural blocks,
-    // fluid levels, 112–127). Phase 5 moved it before that.
-    assert_eq!(hash_output_zip(&out), 0x68499a06fe88a23c, "golden output changed for a-BlockmapWIP-Legacy64z.eden");
+    // fluid levels, 112–127). Phase 5 moved it before that, F.3 (wedges) and F.4 (door
+    // facing + upper halves) after it.
+    assert_eq!(hash_output_zip(&out), 0x67e9ab205497082a, "golden output changed for a-BlockmapWIP-Legacy64z.eden");
 }
 
 #[test]
@@ -318,8 +319,10 @@ fn golden_quarry() {
     // The one world in the corpus written by the 2026-08 game update, so the one that can
     // exercise the 112–127 donor table ported in Phase 6.
     assert_eq!(report.unknown_block_types, Vec::new(), "unmapped Eden block types");
+    // Three door halves in this world have no partner and become air (F.4).
+    assert_eq!(report.orphan_door_halves, 3, "orphan door halves");
     // Golden hash moved in Phase 6 — see golden_blockmap_wip.
-    assert_eq!(hash_output_zip(&out), 0x8cd6ddbfe09d1928, "golden output changed for quarry-NewFormat256z.zip");
+    assert_eq!(hash_output_zip(&out), 0x48cf0eb99e3e483e, "golden output changed for quarry-NewFormat256z.zip");
 }
 
 // ── Phase 6: block-map coverage on real worlds ──────────────────────────────
@@ -337,3 +340,50 @@ fn blockmap_wip_uses_only_mapped_block_types() {
 // quarry's own block-type coverage is asserted inside `golden_quarry`, not in a test of
 // its own: a second test would inflate the same 3.97 GB world again, in parallel with the
 // first, and the pair is enough to exhaust memory on a laptop.
+
+// ── O.4: column inspector on the 3.97 GB world ──────────────────────────────
+
+/// The seek index on the world it exists for. Inspecting via checkpoints must match a plain
+/// sequential stream read of the same column, and each inspection must be quick: at most one
+/// `CHECKPOINT_INTERVAL` of inflate, not a re-stream up to the column.
+#[test]
+#[ignore = "inflates to 3.97 GB three times — run with `cargo test --release -- --ignored`"]
+fn quarry_inspect_via_checkpoints_matches_a_sequential_read() {
+    use eden_converter::block_map::{default_mapping, CompiledMapping};
+    use eden_converter::eden::ColumnBands;
+    use eden_converter::seek::CHECKPOINT_INTERVAL;
+    use eden_converter::source::{StreamSource, ZipOpener};
+    use eden_converter::{inspect, WorldScan};
+
+    let Some(zip_bytes) = tester("quarry-NewFormat256z.zip") else { return };
+    let scan = WorldScan::new(&zip_bytes, CHECKPOINT_INTERVAL).expect("quarry should scan");
+    println!("quarry: {} checkpoints", scan.checkpoints());
+    assert!(scan.checkpoints() >= 110, "3.97 GB / 32 MiB ≈ 118 checkpoints");
+
+    // First, middle and last columns by file offset; the last is the one a re-stream would
+    // take longest to reach.
+    let mut src = StreamSource::open(ZipOpener { bytes: &zip_bytes }).unwrap();
+    let n = src.info().columns.len();
+    let wanted: Vec<_> = [0, n / 2, n - 1].iter().map(|&i| src.info().columns[i]).collect();
+    let info = src.info().clone();
+    let mut reference = Vec::new();
+    src.for_each_column(&mut |entry, bands| {
+        if wanted.contains(entry) {
+            reference.push((*entry, bands.0.to_vec()));
+        }
+    })
+    .unwrap();
+
+    let mapping = CompiledMapping::compile(&default_mapping()).unwrap();
+    for (entry, bytes) in &reference {
+        // A block column away from the chunk corner, so the local offset is exercised too.
+        let (x, y) = (entry.cx * 16 + 7, entry.cz * 16 + 11);
+        let expect = inspect::inspect(&info, Some(ColumnBands(bytes)), x, y, &mapping);
+        let t = std::time::Instant::now();
+        let got = scan.inspect(&zip_bytes, x, y, &mapping).unwrap();
+        let took = t.elapsed();
+        println!("column ({}, {}) @ {}: {} runs in {took:?}", entry.cx, entry.cz, entry.offset, got.runs.len());
+        assert_eq!(got, expect, "column ({}, {})", entry.cx, entry.cz);
+        assert!(took.as_secs_f64() < 2.0, "inspect took {took:?}; the index is not being used");
+    }
+}

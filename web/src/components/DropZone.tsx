@@ -50,7 +50,7 @@ export function DropZone({ onFile, disabled }: Props) {
     >
       <div style={{ fontSize: 40, marginBottom: 12 }} aria-hidden="true">📂</div>
       <div style={{ fontSize: 18, fontWeight: 600, color: colors.TEXT }}>
-        Drop your <code>.eden</code> file here
+        Drop your <code>.eden</code> or zipped <code>.eden</code> here
       </div>
       <div style={{ fontSize: 14, color: colors.TEXT_MUTED, marginTop: 8 }}>
         or click to browse
@@ -58,7 +58,7 @@ export function DropZone({ onFile, disabled }: Props) {
       <input
         ref={inputRef}
         type="file"
-        accept=".eden"
+        accept=".eden,.zip,.gz"
         aria-hidden="true"
         tabIndex={-1}
         style={{ display: "none" }}

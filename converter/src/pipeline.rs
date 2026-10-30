@@ -16,7 +16,8 @@
 //! added without touching this one.
 
 use crate::anvil::AnvilArchive;
-use crate::block_map::{BlockMapping, CompiledMapping};
+use crate::block_map::{BlockMapping, CompiledMapping, McBlock};
+use crate::mc112::{is_door, DOOR_UPPER};
 use crate::eden::{anvil_voxel_idx, eden_voxel_idx, ColumnBands, WorldInfo};
 use crate::region::Region;
 use crate::source::ColumnSource;
@@ -52,6 +53,10 @@ pub struct ConversionReport {
     /// Columns the source read but [`ConvertOptions::region`] excluded from the output
     /// (outside its chunk-granular XZ box). 0 when no region is set.
     pub columns_skipped_by_region: usize,
+    /// Door halves written as air because the other half was not directly above/below
+    /// (1.12 breaks a lone half on the first block update anyway). Counted on the output
+    /// side, so it covers whatever the mapping turned into a door.
+    pub orphan_door_halves: u64,
 }
 
 /// User-facing conversion choices, both already judged in `AUDIT-2026-08-22.md` §2.4/§2.6:
@@ -100,6 +105,11 @@ pub trait WorldWriter {
     fn unknown_block_types(&self) -> Vec<(u8, u64)> {
         Vec::new()
     }
+
+    /// Door halves dropped for want of a partner; see [`ConversionReport::orphan_door_halves`].
+    fn orphan_door_halves(&self) -> u64 {
+        0
+    }
 }
 
 /// Minecraft Java Edition 1.12 (`DataVersion` 1343): numeric block IDs, Anvil regions.
@@ -112,6 +122,7 @@ pub struct Anvil112 {
     /// Voxels seen per Eden block type the mapping has no entry for. Those become stone;
     /// counting them is what stops that being silent (`AUDIT-2026-08-22.md` §5.5).
     unknown_seen: [u64; 256],
+    orphan_doors: u64,
 }
 
 impl Anvil112 {
@@ -124,7 +135,34 @@ impl Anvil112 {
             mapping: CompiledMapping::compile(mapping)?,
             options,
             unknown_seen: [0; 256],
+            orphan_doors: 0,
         })
+    }
+
+    /// The block written at a column-local position, for looking at a door's partner.
+    /// Outside the column's bands or the region's z range is air, as in the output.
+    fn output_at(&self, bands: &ColumnBands<'_>, ex: usize, ez: usize, abs_z: i32) -> McBlock {
+        if abs_z < 0 || abs_z >= (bands.bands() * 16) as i32 {
+            return McBlock::AIR;
+        }
+        if let Some(region) = &self.options.region {
+            if !region.contains_z(abs_z) {
+                return McBlock::AIR;
+            }
+        }
+        let (band, ey) = (abs_z as usize / 16, abs_z as usize % 16);
+        let idx = eden_voxel_idx(ex, ez, ey);
+        self.mapping.lookup(bands.block(band, idx), bands.paint(band, idx))
+    }
+}
+
+/// 1.12 needs a door's two halves stacked, same door block, lower under upper. Column-local:
+/// the partner is always straight up or down, so this needs no neighbour window (Stage N).
+pub(crate) fn door_has_partner(mc: McBlock, below: McBlock, above: McBlock) -> bool {
+    if mc.meta & DOOR_UPPER == 0 {
+        above.id == mc.id && above.meta & DOOR_UPPER != 0
+    } else {
+        below.id == mc.id && below.meta & DOOR_UPPER == 0
     }
 }
 
@@ -161,6 +199,14 @@ impl WorldWriter for Anvil112 {
                         if mc.id == 0 {
                             continue;
                         }
+                        if is_door(mc.id) {
+                            let below = self.output_at(&bands, ex, ez, abs_z - 1);
+                            let above = self.output_at(&bands, ex, ez, abs_z + 1);
+                            if !door_has_partner(mc, below, above) {
+                                self.orphan_doors += 1;
+                                continue;
+                            }
+                        }
                         has_blocks = true;
                         let anvil_idx = anvil_voxel_idx(ex, ez, ey);
                         blks[anvil_idx] = mc.id;
@@ -195,6 +241,10 @@ impl WorldWriter for Anvil112 {
             .collect();
         counts.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
         counts
+    }
+
+    fn orphan_door_halves(&self) -> u64 {
+        self.orphan_doors
     }
 
     fn into_files(self, info: &WorldInfo) -> Result<Vec<(String, Vec<u8>)>, String> {
@@ -290,6 +340,7 @@ pub fn convert_columns<S: ColumnSource + ?Sized, W: WorldWriter>(
         player_chunk_z,
         unknown_block_types: writer.unknown_block_types(),
         columns_skipped_by_region,
+        orphan_door_halves: writer.orphan_door_halves(),
     })
 }
 

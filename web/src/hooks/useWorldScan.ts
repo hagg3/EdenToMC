@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { BlockRef } from "../types";
 
 /** Mirrors `lib.rs`'s `MapInfo` (WorldScan::map_info_json). */
 export interface MapInfo {
@@ -31,11 +32,44 @@ export interface ScanReport {
   digest_bands: number;
 }
 
+/** Mirrors `inspect::Run` (Stage O.4): consecutive voxels, top-down, with one conversion. */
+export interface InspectionRun {
+  /** Inclusive Eden z range = Minecraft y. */
+  z_top: number;
+  z_bottom: number;
+  block_type: number;
+  paint: number;
+  /** What the run converts to under the mapping passed in. */
+  mc: BlockRef;
+  /** Why `mc` isn't just the mapping's entry: unmapped type (→ stone), or a door half with no partner (→ air). */
+  note: "unknown_type" | "orphan_door" | null;
+}
+
+/** Mirrors `inspect::ColumnInspection` (`WorldScan::inspect_column`). */
+export interface ColumnInspection {
+  /** Absolute Eden block coordinates (`y` = second horizontal axis). */
+  x: number;
+  y: number;
+  cx: number;
+  cz: number;
+  local_x: number;
+  local_y: number;
+  /** Minecraft X/Z after the player-chunk recentre every conversion applies. */
+  mc_x: number;
+  mc_z: number;
+  /** `false` = the world never saved this chunk column. */
+  present: boolean;
+  height: number;
+  runs: InspectionRun[];
+}
+
 /** The subset of the `WorldScan` WASM class this hook drives. */
 export interface WorldScanHandle {
   report_json(): string;
   map_info_json(): string;
   render_map(zMin: number, zMax: number): Uint8Array;
+  render_ids(zMin: number, zMax: number): Uint8Array;
+  inspect_column(bytes: Uint8Array, x: number, y: number, mappingJson?: string | null): string;
   free(): void;
 }
 
@@ -97,5 +131,24 @@ export function useWorldScan(scanWorld: ((bytes: Uint8Array) => WorldScanHandle)
     }
   }, []);
 
-  return { scan, renderMap, mapInfo, report, error, clear: free };
+  const renderIds = useCallback((zMin: number, zMax: number): Uint8Array | null => {
+    if (!scanRef.current) return null;
+    try {
+      return scanRef.current.render_ids(zMin, zMax);
+    } catch {
+      return null;
+    }
+  }, []);
+
+  /** One block column, top-down (Stage O.4). `bytes` must be the file that was scanned; the
+   * Rust side refuses a different one. Throws on a read error, so the caller can show it. */
+  const inspectColumn = useCallback(
+    (bytes: Uint8Array, x: number, y: number, mappingJson: string | null): ColumnInspection | null => {
+      if (!scanRef.current) return null;
+      return JSON.parse(scanRef.current.inspect_column(bytes, x, y, mappingJson)) as ColumnInspection;
+    },
+    [],
+  );
+
+  return { scan, renderMap, renderIds, inspectColumn, mapInfo, report, error, clear: free };
 }

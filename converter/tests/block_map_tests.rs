@@ -190,6 +190,92 @@ fn ramps_ignore_paint_to_keep_their_shape() {
     assert_eq!(map.lookup(24, 19), McBlock::new(67, 2));
 }
 
+// ── fidelity: doors ──────────────────────────────────────────────────────────
+
+#[test]
+fn doors_get_facing_and_a_real_upper_half() {
+    let map = compiled();
+    // 1.12 lower-half meta: facing in bits 0–1 (0 east, 1 south, 2 west, 3 north). Eden's
+    // 66–69 have their closed slab on the N/E/S/W edge, so they face S/W/N/E (UX-AUDIT §4.1).
+    assert_eq!(unpainted(&map, 66), (64, 1), "door 66 (slab N) should face south");
+    assert_eq!(unpainted(&map, 67), (64, 2), "door 67 (slab E) should face west");
+    assert_eq!(unpainted(&map, 68), (64, 3), "door 68 (slab S) should face north");
+    assert_eq!(unpainted(&map, 69), (64, 0), "door 69 (slab W) should face east");
+    // Upper half: bit 3 set, hinge=left is bit 0 clear.
+    assert_eq!(unpainted(&map, 70), (64, 8), "door top should be an upper half, hinge left");
+}
+
+#[test]
+fn door_properties_only_count_on_their_own_half() {
+    let props = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    };
+    // `facing` belongs to the lower half; on an upper half it must not leak into the hinge bit.
+    let upper = mc112::to_numeric(
+        "minecraft:wooden_door",
+        &props(&[("half", "upper"), ("facing", "south"), ("hinge", "right")]),
+    )
+    .unwrap();
+    assert_eq!(upper, McBlock::new(64, 9));
+    // And metadata 9 reads back as upper + hinge=right, not upper + facing=south.
+    let (_, back) = mc112::from_numeric(McBlock::new(64, 9)).unwrap();
+    assert_eq!(back, props(&[("half", "upper"), ("hinge", "right")]));
+    let (_, back) = mc112::from_numeric(McBlock::new(64, 7)).unwrap();
+    assert_eq!(back, props(&[("facing", "north"), ("open", "true")]));
+}
+
+#[test]
+fn whole_doors_convert_and_orphan_halves_become_air() {
+    use eden_converter::eden::anvil_voxel_idx;
+    // Column (x, z): a whole door at x=0, a lone bottom at x=1, a lone top at x=2, and two
+    // stacked bottoms at x=3 (the pre-F.4 output shape — the upper one is still an orphan).
+    let data = FixtureWorld::new()
+        .version(5)
+        .chunk_size(ChunkSize::New256z)
+        .column(0, 0, |col| {
+            col.set_voxel(0, 0, 0, 0, 66, 0);
+            col.set_voxel(0, 0, 1, 0, 70, 0);
+            col.set_voxel(0, 1, 0, 0, 67, 0);
+            col.set_voxel(0, 2, 1, 0, 70, 0);
+            col.set_voxel(0, 3, 0, 0, 68, 0);
+            col.set_voxel(0, 3, 1, 0, 68, 0);
+            col.set_voxel(0, 4, 0, 0, 2, 0); // keep the section non-empty either way
+        })
+        .build();
+
+    let (zip, report) = convert_with_report(&data, None, ConvertOptions::default()).unwrap();
+    let mca = read_zip_entry(&zip, "region/r.0.0.mca");
+    let ids = section_block_ids(&mca);
+    let at = |x: usize, y: usize| anvil_voxel_idx(x, 0, y);
+
+    assert_eq!((ids[at(0, 0)], section_meta(&mca, at(0, 0))), (64, 1), "whole door, lower");
+    assert_eq!((ids[at(0, 1)], section_meta(&mca, at(0, 1))), (64, 8), "whole door, upper");
+    assert_eq!(ids[at(1, 0)], 0, "lone bottom → air");
+    assert_eq!(ids[at(2, 1)], 0, "lone top → air");
+    assert_eq!(ids[at(3, 0)], 0, "bottom under a bottom → air");
+    assert_eq!(ids[at(3, 1)], 0, "bottom over a bottom → air");
+    assert_eq!(report.orphan_door_halves, 4);
+}
+
+#[test]
+fn a_door_split_by_the_region_floor_is_an_orphan() {
+    use eden_converter::region::Region;
+    let data = FixtureWorld::new()
+        .version(5)
+        .chunk_size(ChunkSize::New256z)
+        .column(0, 0, |col| {
+            col.set_voxel(0, 0, 0, 0, 66, 0);
+            col.set_voxel(0, 0, 1, 0, 70, 0);
+        })
+        .build();
+    let options = ConvertOptions {
+        region: Some(Region { cx_min: 0, cx_max: 0, cz_min: 0, cz_max: 0, z_min: 1, z_max: 255 }),
+        ..ConvertOptions::default()
+    };
+    let (_zip, report) = convert_with_report(&data, None, options).unwrap();
+    assert_eq!(report.orphan_door_halves, 1, "the top's bottom half is outside the region");
+}
+
 // ── fidelity: fluids ─────────────────────────────────────────────────────────
 
 #[test]
@@ -239,27 +325,25 @@ fn painted_natural_blocks_keep_their_colour() {
 // ── fidelity: the 2026-08 game update's blocks ──────────────────────────────
 
 #[test]
-fn new_format_blocks_convert_as_their_donors() {
+fn new_format_blocks_convert_to_real_materials() {
     let map = compiled();
-    // VuencEdit's donor table (`DOCUMENTATION/03-blocks-and-colors.md`): each of 112–127
-    // reuses an existing block's appearance, since their real names are unknown.
-    const DONORS: [(u8, u8); 16] = [
-        (112, 2), (113, 3), (114, 4), (115, 5), (116, 6), (117, 7), (118, 13), (119, 14),
-        (120, 15), (121, 19), (122, 20), (123, 21), (124, 23), (125, 74), (126, 71), (127, 72),
+    // F.2: (type, 1.12 id, meta). No fluids, no gravity blocks.
+    const EXPECTED: [(u8, u8, u8); 16] = [
+        (112, 179, 0), (113, 159, 7), (114, 35, 9), (115, 159, 12),
+        (116, 49, 0), (117, 19, 0), (118, 3, 1), (119, 2, 0),
+        (120, 48, 0), (121, 251, 10), (122, 159, 1), (123, 80, 0),
+        (124, 121, 0), (125, 1, 5), (126, 98, 0), (127, 168, 0),
     ];
-    for (new_type, donor) in DONORS {
+    for (new_type, id, meta) in EXPECTED {
         assert!(map.is_known(new_type), "type {new_type} should be mapped, not unknown");
         for paint in [0u8, 19, 54] {
             assert_eq!(
-                map.lookup(new_type, paint),
-                map.lookup(donor, paint),
-                "type {new_type} should convert exactly as its donor {donor}"
+                (map.lookup(new_type, paint).id, map.lookup(new_type, paint).meta),
+                (id, meta),
+                "type {new_type} paint {paint}"
             );
         }
     }
-    // Before Phase 6 every one of these fell through to stone (1, 0).
-    assert_eq!(unpainted(&map, 121), (35, 0), "new-format cloud → wool, not stone");
-    assert_eq!(unpainted(&map, 127), (89, 0), "new-format lightbox → glowstone, not stone");
 }
 
 #[test]
@@ -294,6 +378,17 @@ fn a_new_format_world_produces_non_stone_blocks() {
 
 /// The first `Blocks` byte array in the first chunk of a region file.
 fn section_block_ids(mca: &[u8]) -> Vec<u8> {
+    section_byte_array(mca, "Blocks", 4096)
+}
+
+/// The first section's metadata nibble for `anvil_idx` in the first chunk of a region file.
+fn section_meta(mca: &[u8], anvil_idx: usize) -> u8 {
+    let data = section_byte_array(mca, "Data", 2048);
+    (data[anvil_idx / 2] >> (4 * (anvil_idx % 2))) & 0x0F
+}
+
+/// The first byte array named `name` in the first chunk of a region file.
+fn section_byte_array(mca: &[u8], name: &str, len: usize) -> Vec<u8> {
     use std::io::Read;
     let loc = u32::from_be_bytes(mca[0..4].try_into().unwrap());
     let start = (loc >> 8) as usize * 4096;
@@ -302,13 +397,13 @@ fn section_block_ids(mca: &[u8]) -> Vec<u8> {
     flate2::read::ZlibDecoder::new(&mca[start + 5..start + 4 + length])
         .read_to_end(&mut nbt)
         .expect("chunk payload should be zlib");
-    // TAG_Byte_Array(7) "Blocks" + 4-byte length.
+    // TAG_Byte_Array(7) + name + 4-byte length.
     let mut needle = vec![7u8];
-    needle.extend_from_slice(&6u16.to_be_bytes());
-    needle.extend_from_slice(b"Blocks");
-    let pos = nbt.windows(needle.len()).position(|w| w == needle).expect("Blocks array");
+    needle.extend_from_slice(&(name.len() as u16).to_be_bytes());
+    needle.extend_from_slice(name.as_bytes());
+    let pos = nbt.windows(needle.len()).position(|w| w == needle).expect("byte array");
     let data = pos + needle.len() + 4;
-    nbt[data..data + 4096].to_vec()
+    nbt[data..data + len].to_vec()
 }
 
 // ── diagnostics ──────────────────────────────────────────────────────────────

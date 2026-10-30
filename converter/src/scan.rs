@@ -72,6 +72,7 @@ pub fn scan_source<S: ColumnSource + ?Sized>(src: &mut S) -> Result<WorldDigest,
         player_chunk_z,
         unknown_block_types: Vec::new(),
         columns_skipped_by_region: 0,
+        orphan_door_halves: 0,
     };
 
     Ok(digest)

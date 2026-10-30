@@ -103,59 +103,59 @@ pub struct BlockMapping {
 /// Minecraft dye color index (0-15) matching MC wool/concrete meta values.
 const MC_COLORS: [u8; 55] = [
     0,  // 0  Unpainted → white (unused; unpainted blocks go through `unpainted` field)
-    14, // 1  LightRed → red
-    1,  // 2  LightOrange → orange
-    4,  // 3  LightYellow → yellow
-    5,  // 4  LightGreen → lime
-    9,  // 5  LightCyan → cyan
-    3,  // 6  LightBlue → light_blue
-    10, // 7  LightPurple → purple
-    6,  // 8  LightPink → pink
+    14, // 1  Light Red → red
+    1,  // 2  Light Orange → orange
+    4,  // 3  Light Yellow → yellow
+    5,  // 4  Light Cyan-Green → lime
+    9,  // 5  Light Cyan → cyan
+    3,  // 6  Light Blue → light_blue
+    10, // 7  Light Magenta → purple
+    6,  // 8  Light Pink → pink
     0,  // 9  White → white
-    14, // 10 MediumLightRed → red
-    1,  // 11 MediumLightOrange → orange
-    4,  // 12 MediumLightYellow → yellow
-    13, // 13 MediumLightGreen → green
-    9,  // 14 MediumLightCyan → cyan
-    11, // 15 MediumLightBlue → blue
-    10, // 16 MediumLightPurple → purple
-    6,  // 17 MediumLightPink → pink
-    8,  // 18 MediumLightGray → light_gray
+    14, // 10 Medium Red → red
+    1,  // 11 Medium Orange → orange
+    4,  // 12 Medium Yellow → yellow
+    13, // 13 Medium Cyan-Green → green
+    9,  // 14 Medium Cyan → cyan
+    11, // 15 Medium Blue → blue
+    10, // 16 Medium Magenta → purple
+    6,  // 17 Medium Pink → pink
+    8,  // 18 Light Gray → light_gray
     14, // 19 Red → red
     1,  // 20 Orange → orange
     4,  // 21 Yellow → yellow
-    13, // 22 Green → green
+    13, // 22 Cyan-Green → green
     9,  // 23 Cyan → cyan
     11, // 24 Blue → blue
-    10, // 25 Purple → purple
+    10, // 25 Magenta → purple
     6,  // 26 Pink → pink
     7,  // 27 Gray → gray
-    14, // 28 MediumDarkRed → red
-    1,  // 29 MediumDarkOrange → orange
-    4,  // 30 MediumDarkYellow → yellow
-    13, // 31 MediumDarkGreen → green
-    9,  // 32 MediumDarkCyan → cyan
-    11, // 33 MediumDarkBlue → blue
-    10, // 34 MediumDarkPurple → purple
-    6,  // 35 MediumDarkPink → pink
-    7,  // 36 MediumDarkGray → gray
-    14, // 37 DarkRed → red
-    12, // 38 DarkOrange → brown
-    4,  // 39 DarkYellow → yellow
-    13, // 40 DarkGreen → green
-    9,  // 41 DarkCyan → cyan
-    11, // 42 DarkBlue → blue
-    10, // 43 DarkPurple → purple
-    6,  // 44 DarkPink → pink
-    7,  // 45 DarkGray → gray
-    14, // 46 VeryDarkRed → red
-    12, // 47 VeryDarkOrange → brown
-    4,  // 48 VeryDarkYellow → yellow
-    13, // 49 VeryDarkGreen → green
-    9,  // 50 VeryDarkCyan → cyan
-    11, // 51 VeryDarkBlue → blue
-    10, // 52 VeryDarkPurple → purple
-    6,  // 53 VeryDarkPink → pink
+    14, // 28 Dark Red → red
+    1,  // 29 Dark Orange → orange
+    4,  // 30 Dark Yellow → yellow
+    13, // 31 Dark Cyan-Green → green
+    9,  // 32 Dark Cyan → cyan
+    11, // 33 Dark Blue → blue
+    10, // 34 Dark Magenta → purple
+    6,  // 35 Dark Pink → pink
+    7,  // 36 Dark Gray → gray
+    14, // 37 Darker Red → red
+    12, // 38 Darker Orange → brown
+    4,  // 39 Darker Yellow → yellow
+    13, // 40 Darker Cyan-Green → green
+    9,  // 41 Darker Cyan → cyan
+    11, // 42 Darker Blue → blue
+    10, // 43 Darker Magenta → purple
+    6,  // 44 Darker Pink → pink
+    7,  // 45 Charcoal → gray
+    14, // 46 Darkest Red → red
+    12, // 47 Darkest Orange → brown
+    4,  // 48 Darkest Yellow → yellow
+    13, // 49 Darkest Cyan-Green → green
+    9,  // 50 Darkest Cyan → cyan
+    11, // 51 Darkest Blue → blue
+    10, // 52 Darkest Magenta → purple
+    6,  // 53 Darkest Pink → pink
     15, // 54 Black → black
 ];
 
@@ -328,17 +328,20 @@ pub fn default_mapping() -> BlockMapping {
 
     // ── Wedges (40–55) ───────────────────────────────────────────────────────
     //
-    // Still walls/fences: mapping them to corner stairs is a real improvement but was
-    // deferred out of Phase 6 by decision, since the facing convention cannot be checked
-    // without loading a world.
+    // Full-height triangular corner prisms (SE/SW/NW/NE). Default (F.3): a full block of the
+    // family's material, which keeps the volume of a roof hip or room corner. Paint follows
+    // the base material. Stairs-facing-a-ramp is a later option (N.3).
     for i in 40u8..=43 {
-        add(i, s("minecraft:cobblestone_wall"), "none"); // Stone wedges
+        add(i, s("minecraft:stone"), "concrete"); // Stone wedges
     }
     for i in 44u8..=47 {
-        add(i, s("minecraft:fence"), "none"); // Wood wedges
+        add(i, s("minecraft:planks"), "wool"); // Wood wedges
     }
-    for i in 48u8..=55 {
-        add(i, s("minecraft:cobblestone_wall"), "none"); // Shingle + ice wedges
+    for i in 48u8..=51 {
+        add(i, s("minecraft:nether_brick"), "none"); // Shingle wedges
+    }
+    for i in 52u8..=55 {
+        add(i, s("minecraft:ice"), "stained_glass"); // Ice wedges
     }
 
     // ── Special blocks ───────────────────────────────────────────────────────
@@ -356,9 +359,16 @@ pub fn default_mapping() -> BlockMapping {
     add(63, p("minecraft:lava", &[("level", "4")]), "none");  // Lava ½
     add(64, p("minecraft:lava", &[("level", "6")]), "none");  // Lava ¼
     add(65, s("minecraft:red_flower"), "none"); // Firework
-    for i in 66u8..=70 {
-        add(i, s("minecraft:wooden_door"), "none"); // Doors — see the plan's Phase 6 notes
+    // Doors (F.4). 66–69 are bottoms whose closed slab sits on the N/E/S/W edge, placed by
+    // a player standing on that side looking across; 1.12 names a door by where its placer
+    // looked, so they become facing S/W/N/E — the same order as ramps. 70 is the top half;
+    // Eden hinges every door on the placer's left, and 1.12 keeps the hinge on the upper
+    // half. Verified in Eden against the O.0 world; the 1.12 side is inferred from MC's
+    // placement rule (UX-AUDIT §4.1). Halves without a partner become air in the writer.
+    for (id, facing) in [(66u8, "south"), (67, "west"), (68, "north"), (69, "east")] {
+        add(id, p("minecraft:wooden_door", &[("half", "lower"), ("facing", facing)]), "none");
     }
+    add(70, p("minecraft:wooden_door", &[("half", "upper"), ("hinge", "left")]), "none");
     add(71, s("minecraft:gold_block"), "none");
     add(72, s("minecraft:glowstone"), "none"); // Lightbox
     add(73, s("minecraft:red_flower"), "none");
@@ -406,33 +416,37 @@ pub fn default_mapping() -> BlockMapping {
 
     // ── New-format blocks (112–127), added by the 2026-08 game update ─────────
     //
-    // Their real names and colours are unknown — the reference game source stops at 111.
-    // VuencEdit's decision (`~/eden-world-editor/DOCUMENTATION/03-blocks-and-colors.md`)
-    // is that each of the 16 reuses an existing block's appearance rather than inventing a
-    // placeholder, so this ports that donor table: 112–127 convert exactly as their donor
-    // does. Before Phase 6 all 16 fell through to stone.
-    const NEW_FORMAT_DONORS: [(u8, u8); 16] = [
-        (112, 2),  // Stone
-        (113, 3),  // Dirt
-        (114, 4),  // Sand
-        (115, 5),  // Leaves
-        (116, 6),  // Trunk
-        (117, 7),  // Wood
-        (118, 13), // Brick
-        (119, 14), // Slate
-        (120, 15), // Ice
-        (121, 19), // Cloud
-        (122, 20), // Water
-        (123, 21), // Fence
-        (124, 23), // Lava
-        (125, 74), // Steel
-        (126, 71), // Golden Cube
-        (127, 72), // Lightbox
-    ];
-    for (new_type, donor) in NEW_FORMAT_DONORS {
-        let entry = blocks[&donor].clone();
-        blocks.insert(new_type, entry);
-    }
+    // Names are from `~/emod/Classes/Constants.h` (TYPE_ORE_SAND … TYPE_ALGAE). Phase 6
+    // converted each as a VuencEdit appearance donor, which turned Space Sand into water and
+    // Moonrock into lava; F.2 (2026-10-29) maps them to real materials chosen to match each
+    // block's colour (`working/UX-AUDIT-2026-10-29.md` §3.2). All are solid, non-gravity,
+    // non-fluid. Paint is not honoured (`"none"`): the pick is the material's identity.
+    let mut add = |id: u8, block: BlockRef| {
+        blocks.insert(
+            id,
+            BlockEntry {
+                unpainted: block,
+                painted_family: "none".into(),
+                paint_colors: HashMap::new(),
+            },
+        );
+    };
+    add(112, s("minecraft:red_sandstone"));                                  // Ore Sand
+    add(113, p("minecraft:stained_hardened_clay", &[("color", "gray")]));    // Space Stone
+    add(114, p("minecraft:wool", &[("color", "cyan")]));                     // Carpet
+    add(115, p("minecraft:stained_hardened_clay", &[("color", "brown")]));   // Snakeskin
+    add(116, s("minecraft:obsidian"));                                       // Obsidian
+    add(117, s("minecraft:sponge"));                                         // Cheese
+    add(118, p("minecraft:dirt", &[("variant", "coarse_dirt")]));            // Space Dirt
+    add(119, s("minecraft:grass"));                                          // Space Grass
+    add(120, s("minecraft:mossy_cobblestone"));                              // Moss
+    add(121, p("minecraft:concrete", &[("color", "purple")]));               // Dark Matter
+    add(122, p("minecraft:stained_hardened_clay", &[("color", "orange")]));  // Space Sand
+    add(123, s("minecraft:snow"));                                           // Snow
+    add(124, s("minecraft:end_stone"));                                      // Moonrock
+    add(125, p("minecraft:stone", &[("variant", "andesite")]));              // Basalt
+    add(126, s("minecraft:stonebrick"));                                     // Dark Tile
+    add(127, s("minecraft:prismarine"));                                     // Algae
 
     BlockMapping { version: SCHEMA_VERSION, blocks }
 }

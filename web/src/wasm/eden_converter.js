@@ -11,6 +11,11 @@
  * does NOT free this for you**: the JS side must call `.free()` on the object before
  * replacing it with a new scan (loading a second world without doing so leaks the first).
  * `web/src/hooks/useWorldScan.ts` is where that obligation is discharged.
+ *
+ * Since O.4 it also keeps the world's directory and, for ZIP/gzip, a seek index, so
+ * `inspect_column` can re-read one column without a full re-stream. It does **not** keep the
+ * file: the caller passes the same bytes back in, and a cheap fingerprint check refuses
+ * different ones.
  */
 export class WorldScan {
     static __wrap(ptr) {
@@ -30,6 +35,43 @@ export class WorldScan {
         wasm.__wbg_worldscan_free(ptr, 0);
     }
     /**
+     * Column inspector (Stage O.4): block column `(x, y)` in absolute Eden block coordinates
+     * (`y` = the second horizontal axis), top-down, as JSON ([`inspect::ColumnInspection`]).
+     * `eden_bytes` must be the file this scan was built from. `mapping_json` is the mapping
+     * to resolve Minecraft blocks with (absent = the default mapping), so the result tracks
+     * the user's edits.
+     *
+     * Raw worlds: a slice read. ZIP/gzip: resumes from the nearest seek checkpoint, so at
+     * most [`seek::CHECKPOINT_INTERVAL`] bytes are inflated per call.
+     * @param {Uint8Array} eden_bytes
+     * @param {number} x
+     * @param {number} y
+     * @param {string | null} [mapping_json]
+     * @returns {string}
+     */
+    inspect_column(eden_bytes, x, y, mapping_json) {
+        let deferred4_0;
+        let deferred4_1;
+        try {
+            const ptr0 = passArray8ToWasm0(eden_bytes, wasm.__wbindgen_malloc);
+            const len0 = WASM_VECTOR_LEN;
+            var ptr1 = isLikeNone(mapping_json) ? 0 : passStringToWasm0(mapping_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            var len1 = WASM_VECTOR_LEN;
+            const ret = wasm.worldscan_inspect_column(this.__wbg_ptr, ptr0, len0, x, y, ptr1, len1);
+            var ptr3 = ret[0];
+            var len3 = ret[1];
+            if (ret[3]) {
+                ptr3 = 0; len3 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred4_0 = ptr3;
+            deferred4_1 = len3;
+            return getStringFromWasm0(ptr3, len3);
+        } finally {
+            wasm.__wbindgen_free(deferred4_0, deferred4_1, 1);
+        }
+    }
+    /**
      * Raster dimensions the map canvas should allocate, plus enough context (`step`,
      * `chunk_bbox`, `world_max_z`) for the web app to map a click back to Eden chunk
      * coordinates and size the Z-range sliders.
@@ -46,6 +88,19 @@ export class WorldScan {
         } finally {
             wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
         }
+    }
+    /**
+     * Eden block type per map pixel (`width * height` bytes, `0` = empty) for the same
+     * range — the map's orientation-arrow overlay reads this (Stage O.3).
+     * @param {number} z_min
+     * @param {number} z_max
+     * @returns {Uint8Array}
+     */
+    render_ids(z_min, z_max) {
+        const ret = wasm.worldscan_render_ids(this.__wbg_ptr, z_min, z_max);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
     }
     /**
      * Re-render the map for `[z_min, z_max]` (inclusive), from the cached digest — no
@@ -217,6 +272,24 @@ export function migrate_mapping_json(mapping_json) {
 }
 
 /**
+ * The orientation table (Stage O.1) as JSON: per directional Eden id, its shape, family,
+ * compass direction (north = map-up) and solid sides. See `orientation.rs`.
+ * @returns {string}
+ */
+export function orientation_table_json() {
+    let deferred1_0;
+    let deferred1_1;
+    try {
+        const ret = wasm.orientation_table_json();
+        deferred1_0 = ret[0];
+        deferred1_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+    }
+}
+
+/**
  * The paint colour palette (`colors::PAINT_RGB`, index 0 = no-paint sentinel, 1–54 = the
  * game's paint colours) as JSON `[[r,g,b], ...]`. Added in Phase 9 (region-picker + export
  * work) so the web app's swatch palette has one home — `colors.rs` — rather than a second,
@@ -237,9 +310,30 @@ export function paint_colors_json() {
 }
 
 /**
+ * The full Minecraft 1.12 registry (R.1) as JSON: one record per block, by its current
+ * flattened name — `{name, legacy: {id, name}, properties, category, shapes, tags, rgb,
+ * top_rgb}` (`working/rules-engine-plan-2026-10-30.md` §4.5). `properties` lists only what
+ * 1.12 can store; `rgb` is `null` until `tools/gen_colors.py` has been run. Will replace
+ * [`known_block_names_json`] once the picker moves over (U.3).
+ * @returns {string}
+ */
+export function registry_json() {
+    let deferred1_0;
+    let deferred1_1;
+    try {
+        const ret = wasm.registry_json();
+        deferred1_0 = ret[0];
+        deferred1_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+    }
+}
+
+/**
  * Scan a `.eden` world's surface into a [`WorldScan`] handle, for the region-picker map.
- * Runs the *same* container-detection ladder as `convert()` (via `open_source`) so raw/ZIP/
- * gzip worlds are all scannable, not just raw ones.
+ * Runs the *same* container-detection ladder as `convert()` (via `open_indexed_source`) so
+ * raw/ZIP/gzip worlds are all scannable, not just raw ones.
  * @param {Uint8Array} eden_bytes
  * @returns {WorldScan}
  */

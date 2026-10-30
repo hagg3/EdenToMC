@@ -7,12 +7,14 @@ Minecraft Java Edition **1.12** worlds, entirely in the browser.
 > non-trivial changes — it records confirmed bugs, verified format facts, and several
 > deliberate "do not do this" decisions.
 >
-> **Implementation plan: [`working/PLAN-2026-08-22.md`](working/PLAN-2026-08-22.md).**
-> Phased roadmap derived from the audit, with model/effort and a gate per phase.
-> **Every agent session that completes work from this plan must edit the plan doc and
-> mark the corresponding phase done (or note partial progress) before finishing.** This
-> applies regardless of which doc a task was originally framed against — the plan doc is
-> the single source of truth for what's done.
+> **Roadmap: [`working/ROADMAP.md`](working/ROADMAP.md)** — the status index (stages,
+> rows, model/effort, gates). **Every agent session that completes work from it must flip
+> the row's state there (and in the row's plan doc, if any) before finishing.** This applies
+> regardless of which doc a task was originally framed against — the roadmap is the single
+> source of truth for what's done. Current direction (block-mapping UX, orientation, rules
+> engine): [`working/UX-AUDIT-2026-10-29.md`](working/UX-AUDIT-2026-10-29.md).
+> [`working/PLAN-2026-08-22.md`](working/PLAN-2026-08-22.md) is the historical record of
+> phases 0–9; its open phases 7–8 continue as the roadmap's Stage W.
 
 ## Repository layout
 
@@ -67,14 +69,18 @@ The committed `web/src/wasm/` bundle is rebuilt by CI on push, but **not** by
 | `source.rs` | `ColumnSource`: `SliceSource` (raw) and `StreamSource<O: StreamOpener>` (ZIP, gzip) |
 | `pipeline.rs` | The one conversion loop: `convert_columns`, `WorldWriter`/`Anvil112`, `ConversionReport`, `package_zip` |
 | `block_map.rs` | Eden block type + paint byte → a named block state; `CompiledMapping` flattens the whole mapping for the per-voxel path |
-| `mc112.rs` | `minecraft:*` name + properties ↔ 1.12 `{id, meta}`; also runs backwards, to migrate legacy numeric mapping files |
+| `mc112.rs` | `minecraft:*` name + properties ↔ 1.12 `{id, meta}`, in two vocabularies: **flattened (1.21) names** over the full generated registry (`flat_to_numeric` / `flat_from_numeric` / `find_block` / `registry_json()`, R.1, for schema v3), and the **frozen 1.12-name table** (`to_numeric` / `from_numeric`) that v1/v2 files and today's Classic mapping use. Also runs backwards, to migrate legacy numeric mapping files |
+| `mc112_registry.rs`, `mc112_colors.rs` *(R.1)* | **Generated, don't edit.** Every 1.12 state by flattened name, with stored-only properties, legacy `(id, meta)`, category, shape, safety tags; aliases, collisions, 1.21-only names. From `converter/tools/gen_registry.py` over vendored PrismarineJS `minecraft-data` (`tools/data/`). Colours from `tools/gen_colors.py`, run 2026-10-30 on the user's 1.12.2 jar: 433 of 449 blocks coloured, the 16 left null are entity-rendered or invisible (air, barrier, chests, signs, bed, banners, skulls, portals, structure_void, moving_piston). `TEXTURE_OVERRIDES` in the script covers fluids, plants, shulker boxes, `*_wood`, infested blocks |
 | `nbt.rs` | Big-endian NBT writer + zlib helper |
+| `orientation.rs` *(O.1)* | Per directional Eden id (ramps, wedges, doors, portals): shape, family, compass direction (north = map-up), solid sides; `orientation_table_json()` WASM export |
 | `anvil.rs` | Chunk NBT + `.mca` region packing (4 KiB sectors) |
 | `level_dat.rs` | `level.dat` (gzip NBT, `DataVersion` 1343) |
 | `colors.rs` *(Phase 9)* | `BLOCK_RGB`/`PAINT_RGB`/`BLOCK_PAINT_SCALE`/`block_color`, ported from VuencEdit — the one colour table for the map renderer, OBJ materials, and VMF materials |
 | `region.rs` *(Phase 9)* | `Region` — chunk-granular XZ, block-granular Z sub-volume, shared by region-restricted conversion and every static-geometry export |
 | `digest.rs` *(Phase 9)* | `WorldDigest` (sampled per-band-top surface summary) + `render_map` — the region-picker map's backing store, built once per scan and reused across every Z-slider tick |
 | `scan.rs` *(Phase 9)* | `scan_source` — one streaming pass building a `WorldDigest`, mirroring `pipeline::convert_columns`'s column walk but sampling instead of converting |
+| `seek.rs` *(O.4)* | Random access into ZIP/gzip: `IndexedOpener` (a `StreamOpener` that checkpoints `miniz_oxide`'s `InflateState` every 32 MiB on its first pass), `SeekIndex::read_at`, `ColumnAccess::read_column`. Scan + inspector only; `convert()`/`export_region()` keep `ZipOpener`/`GzOpener` |
+| `inspect.rs` *(O.4)* | `inspect()` → `ColumnInspection`: one block column top-down as runs, resolved through `CompiledMapping` + the writer's door-partner rule, with recentred MC x/z |
 | `export/` *(Phase 9)* | `mod.rs` (`RegionVoxels`/`RegionCollector`/`MAX_EXPORT_VOXELS`), `obj.rs`, `vmf.rs`, `json.rs`, `vox.rs` — the four static-geometry exporters, ported from VuencEdit's `export.rs`/`vmf_export.rs` |
 
 ### Pipeline
@@ -203,8 +209,8 @@ terrain.
 `73` flower, `74` steel, `75–79` portals, `82–111` expansion pack,
 `112–127` the 2026-08 game update's blocks. Full list in `converter/src/block_map.rs`.
 
-✅ **`112–127` mapped in Phase 6.** Their real names are unknown (the reference game source
-stops at 111), so each reuses its donor block's mapping exactly, per VuencEdit's donor table
+✅ **`112–127` mapped in Phase 6.** Their names come from the game's `Constants.h` (`~/emod`), but
+no stock art exists, so each reuses its donor block's mapping exactly, per VuencEdit's donor table
 in `~/eden-world-editor/DOCUMENTATION/03-blocks-and-colors.md`. Before Phase 6 all 16 fell
 through to stone. Any type the mapping does not cover still converts to stone — but is now
 counted into `ConversionReport::unknown_block_types` rather than being silent.
@@ -280,7 +286,9 @@ blocks and their properties; only `mc112.rs` knows numbers.
 | Diagnostics | `ConversionReport::unknown_block_types` — `(type, voxel count)`, most frequent first. Phase 7 surfaces it in the UI. |
 
 **Deliberately not done in Phase 6** (decided, not forgotten): wedges 40–55 stay
-walls/fences rather than corner stairs; doors 66–70 stay five identical plain doors; ladder
+walls/fences rather than corner stairs (since F.3: full blocks); doors 66–70 stay five
+identical plain doors (since F.4: lower halves with facing S/W/N/E + an upper half, lone
+halves → air, counted in `ConversionReport::orphan_door_halves`); ladder
 (18) and vine (22) stay jungle planks and mossy cobblestone, because 1.12's real ladder and
 vine are attachment blocks that pop off without a supporting wall. Ramps and wedges also
 keep `painted_family: "none"` — 1.12 has no coloured stairs, so honouring paint there would
@@ -318,7 +326,9 @@ replace a slope with a solid cube, and the shape is worth more than the hue.
   only WASM boundary** every other export here follows. A scanned world's digest is tens of
   MB and can't be re-serialized to JSON on every Z-slider tick, so `scan_world()` returns a
   stateful class handle instead (`.report_json()` / `.map_info_json()` / `.render_map(zMin,
-  zMax)`). ⚠️ **`wasm-bindgen` does not free it for you** — the JS side must call `.free()`
+  zMax)` / `.render_ids` / `.inspect_column(bytes, x, y, mapping)`). Since O.4 it also holds the
+  directory and, for ZIP/gzip, a seek index — but **not the file**: `inspect_column` takes the
+  bytes again and refuses a different file by fingerprint (length + first/last 256 bytes). ⚠️ **`wasm-bindgen` does not free it for you** — the JS side must call `.free()`
   before replacing it with a new scan or on unmount, or the old scan's WASM memory leaks.
   `web/src/hooks/useWorldScan.ts` is the one place that obligation is discharged; any new
   caller of `scan_world()` must go through that hook rather than calling it directly.
@@ -343,6 +353,10 @@ replace a slope with a solid cube, and the shape is worth more than the hue.
   timestamps. `conversion_tests::all_three_paths_agree_on_*` feeds one world through raw,
   ZIP and gzip and demands identical output — that is the drift regression test, and any
   change to `source.rs` must keep it green. `testers.rs` pins a golden hash per real world.
+  `registry_tests.rs` (R.1) checks the generated registry against the vendored
+  `legacy.json`, the frozen v2 table and Classic, and runs `gen_registry.py --check` and
+  `gen_colors.py --self-test` (skipped green without `python3`). After editing the
+  generator or its inputs, re-run `python3 tools/gen_registry.py` from `converter/`.
 - Chunks are re-centred on the player column, so output region indices depend on
   `pos` — a world's `.mca` filenames are not a function of its Eden chunk coordinates alone.
 

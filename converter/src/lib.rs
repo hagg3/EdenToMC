@@ -16,17 +16,22 @@ pub mod colors;
 pub mod digest;
 pub mod eden;
 pub mod export;
+pub mod inspect;
 pub mod level_dat;
 pub mod mc112;
 pub mod nbt;
+pub mod orientation;
 pub mod pipeline;
 pub mod region;
 pub mod scan;
+pub mod seek;
 pub mod source;
 
 use eden::{ColumnBands, DirEntry, WorldInfo};
 use pipeline::{convert_source, ConversionReport, ConvertOptions};
+use seek::{ColumnAccess, IndexedOpener, CHECKPOINT_INTERVAL};
 use source::{ColumnSource, ColumnStats, GzOpener, SliceSource, StreamSource, ZipOpener};
+use std::collections::HashMap;
 use wasm_bindgen::prelude::*;
 
 /// Convert a `.eden` world to a Minecraft world ZIP.
@@ -81,6 +86,9 @@ pub enum AnySource<'a> {
     Slice(SliceSource<'a>),
     Zip(StreamSource<ZipOpener<'a>>),
     Gz(StreamSource<GzOpener<'a>>),
+    /// ZIP or gzip read through [`seek::IndexedOpener`], which records a seek index on its
+    /// first pass. Only the scan opens this (`open_indexed_source`).
+    Indexed(StreamSource<IndexedOpener<'a>>, bool),
 }
 
 impl ColumnSource for AnySource<'_> {
@@ -89,6 +97,7 @@ impl ColumnSource for AnySource<'_> {
             AnySource::Slice(s) => s.info(),
             AnySource::Zip(s) => s.info(),
             AnySource::Gz(s) => s.info(),
+            AnySource::Indexed(s, _) => s.info(),
         }
     }
 
@@ -100,22 +109,25 @@ impl ColumnSource for AnySource<'_> {
             AnySource::Slice(s) => s.for_each_column(f),
             AnySource::Zip(s) => s.for_each_column(f),
             AnySource::Gz(s) => s.for_each_column(f),
+            AnySource::Indexed(s, _) => s.for_each_column(f),
         }
     }
 }
 
-/// Container detection (gzip magic → ZIP EOCD → raw), factored out so both `convert_with_report`
-/// and `scan::scan_world` (Phase 9) run the *same* ladder rather than each hand-rolling it —
-/// two copies of container detection is exactly the "three pipelines" duplication this crate's
-/// Phase 3 spent effort undoing (see CLAUDE.md), and this is that lesson applied to the one
-/// place it would otherwise have quietly regrown.
-pub fn open_source(eden_bytes: &[u8]) -> Result<AnySource<'_>, String> {
+/// Which container a world arrived in. Detection order: gzip magic → ZIP EOCD → `.emod`
+/// magic (refused) → raw.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Container {
+    Gzip,
+    Zip,
+    Raw,
+}
+
+fn detect_container(eden_bytes: &[u8]) -> Result<Container, String> {
     // gzip-compressed world (1F 8B magic).
     if eden_bytes.len() >= 2 && eden_bytes[0] == 0x1F && eden_bytes[1] == 0x8B {
-        let src = StreamSource::open(GzOpener { bytes: eden_bytes })?;
-        return Ok(AnySource::Gz(src));
+        return Ok(Container::Gzip);
     }
-
     // ZIP archive. Detected with the zip crate's own parser (reads the EOCD from the end
     // of the file), so ZIP64 and archives not starting with PK\x03\x04 are handled.
     let is_zip = {
@@ -123,10 +135,15 @@ pub fn open_source(eden_bytes: &[u8]) -> Result<AnySource<'_>, String> {
         zip::ZipArchive::new(cursor).map(|a| !a.is_empty()).unwrap_or(false)
     };
     if is_zip {
-        let src = StreamSource::open(ZipOpener { bytes: eden_bytes })?;
-        return Ok(AnySource::Zip(src));
+        return Ok(Container::Zip);
     }
+    if eden_bytes.starts_with(b"EMODWLD\0") {
+        return Err("This is an Emod world (.emod). Export it as .eden from Emod first.".into());
+    }
+    Ok(Container::Raw)
+}
 
+fn open_raw(eden_bytes: &[u8]) -> Result<AnySource<'_>, String> {
     let src = SliceSource::new(eden_bytes).map_err(|e| {
         // Include the first 8 bytes as hex to help diagnose unknown formats
         // (gzip = 1F 8B, zlib = 78 9C/DA/01, raw Eden = 4-byte LE seed).
@@ -139,6 +156,31 @@ pub fn open_source(eden_bytes: &[u8]) -> Result<AnySource<'_>, String> {
         format!("{e} [file header: {hex}]")
     })?;
     Ok(AnySource::Slice(src))
+}
+
+/// Container detection, factored out so `convert_with_report`, `export_region` and
+/// `scan_world` (via [`open_indexed_source`]) run the *same* ladder rather than each
+/// hand-rolling it — two copies of container detection is exactly the "three pipelines"
+/// duplication this crate's Phase 3 spent effort undoing (see CLAUDE.md).
+pub fn open_source(eden_bytes: &[u8]) -> Result<AnySource<'_>, String> {
+    match detect_container(eden_bytes)? {
+        Container::Gzip => Ok(AnySource::Gz(StreamSource::open(GzOpener { bytes: eden_bytes })?)),
+        Container::Zip => Ok(AnySource::Zip(StreamSource::open(ZipOpener { bytes: eden_bytes })?)),
+        Container::Raw => open_raw(eden_bytes),
+    }
+}
+
+/// [`open_source`] for the scan: a ZIP or gzip world is read through [`IndexedOpener`], so
+/// the directory pass also records a seek index (checkpoints every `interval` inflated
+/// bytes) for the column inspector. Raw worlds need none.
+pub fn open_indexed_source(eden_bytes: &[u8], interval: u64) -> Result<AnySource<'_>, String> {
+    let (label, gzip, payload) = match detect_container(eden_bytes)? {
+        Container::Gzip => ("gzip", true, seek::gzip_payload(eden_bytes)?),
+        Container::Zip => ("ZIP", false, seek::zip_payload(eden_bytes)?),
+        Container::Raw => return open_raw(eden_bytes),
+    };
+    let src = StreamSource::open(IndexedOpener::new(label, payload, interval))?;
+    Ok(AnySource::Indexed(src, gzip))
 }
 
 /// Return the default block mapping as JSON (for the web UI to display).
@@ -179,9 +221,41 @@ pub fn paint_colors_json() -> String {
 /// does NOT free this for you**: the JS side must call `.free()` on the object before
 /// replacing it with a new scan (loading a second world without doing so leaks the first).
 /// `web/src/hooks/useWorldScan.ts` is where that obligation is discharged.
+///
+/// Since O.4 it also keeps the world's directory and, for ZIP/gzip, a seek index, so
+/// `inspect_column` can re-read one column without a full re-stream. It does **not** keep the
+/// file: the caller passes the same bytes back in, and a cheap fingerprint check refuses
+/// different ones.
 #[wasm_bindgen]
 pub struct WorldScan {
     digest: digest::WorldDigest,
+    info: WorldInfo,
+    /// `(cx, cz)` → index into `info.columns`.
+    column_index: HashMap<(i32, i32), usize>,
+    access: ColumnAccess,
+    fingerprint: Fingerprint,
+}
+
+/// Enough of the scanned file to tell a different file apart: its length and its first and
+/// last 256 bytes.
+struct Fingerprint {
+    len: usize,
+    ends: Vec<u8>,
+}
+
+impl Fingerprint {
+    const EDGE: usize = 256;
+
+    fn of(bytes: &[u8]) -> Self {
+        let head = &bytes[..bytes.len().min(Self::EDGE)];
+        let tail = &bytes[bytes.len().saturating_sub(Self::EDGE)..];
+        Fingerprint { len: bytes.len(), ends: [head, tail].concat() }
+    }
+
+    fn matches(&self, bytes: &[u8]) -> bool {
+        let other = Fingerprint::of(bytes);
+        self.len == other.len && self.ends == other.ends
+    }
 }
 
 /// JSON shape of [`WorldScan::map_info_json`].
@@ -239,16 +313,87 @@ impl WorldScan {
     pub fn render_map(&self, z_min: i32, z_max: i32) -> Vec<u8> {
         digest::render_map(&self.digest, z_min, z_max).rgba
     }
+
+    /// Eden block type per map pixel (`width * height` bytes, `0` = empty) for the same
+    /// range — the map's orientation-arrow overlay reads this (Stage O.3).
+    pub fn render_ids(&self, z_min: i32, z_max: i32) -> Vec<u8> {
+        digest::render_ids(&self.digest, z_min, z_max)
+    }
+
+    /// Column inspector (Stage O.4): block column `(x, y)` in absolute Eden block coordinates
+    /// (`y` = the second horizontal axis), top-down, as JSON ([`inspect::ColumnInspection`]).
+    /// `eden_bytes` must be the file this scan was built from. `mapping_json` is the mapping
+    /// to resolve Minecraft blocks with (absent = the default mapping), so the result tracks
+    /// the user's edits.
+    ///
+    /// Raw worlds: a slice read. ZIP/gzip: resumes from the nearest seek checkpoint, so at
+    /// most [`seek::CHECKPOINT_INTERVAL`] bytes are inflated per call.
+    pub fn inspect_column(
+        &self,
+        eden_bytes: &[u8],
+        x: i32,
+        y: i32,
+        mapping_json: Option<String>,
+    ) -> Result<String, JsValue> {
+        let mapping = match mapping_json.as_deref() {
+            Some(json) if !json.is_empty() => block_map::mapping_from_json(json),
+            _ => Ok(block_map::default_mapping()),
+        }
+        .and_then(|m| block_map::CompiledMapping::compile(&m))
+        .map_err(|e| JsValue::from_str(&e))?;
+        let result = self.inspect(eden_bytes, x, y, &mapping).map_err(|e| JsValue::from_str(&e))?;
+        serde_json::to_string(&result).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+}
+
+impl WorldScan {
+    /// Scan with a chosen checkpoint interval. [`scan_world`] uses
+    /// [`seek::CHECKPOINT_INTERVAL`]; tests use a small one to exercise many checkpoints.
+    pub fn new(eden_bytes: &[u8], checkpoint_interval: u64) -> Result<WorldScan, String> {
+        let mut src = open_indexed_source(eden_bytes, checkpoint_interval)?;
+        let digest = scan::scan_source(&mut src)?;
+        let info = src.info().clone();
+        let access = match src {
+            AnySource::Indexed(s, gzip) => ColumnAccess::Indexed { gzip, index: s.into_opener().into_index() },
+            _ => ColumnAccess::Raw,
+        };
+        let column_index = info.columns.iter().enumerate().map(|(i, e)| ((e.cx, e.cz), i)).collect();
+        Ok(WorldScan { digest, info, column_index, access, fingerprint: Fingerprint::of(eden_bytes) })
+    }
+
+    /// The seek index's checkpoint count (0 for raw worlds and stored ZIP entries).
+    pub fn checkpoints(&self) -> usize {
+        match &self.access {
+            ColumnAccess::Indexed { index, .. } => index.len(),
+            ColumnAccess::Raw => 0,
+        }
+    }
+
+    /// [`WorldScan::inspect_column`] without the JSON and `JsValue` wrapping.
+    pub fn inspect(
+        &self,
+        eden_bytes: &[u8],
+        x: i32,
+        y: i32,
+        mapping: &block_map::CompiledMapping,
+    ) -> Result<inspect::ColumnInspection, String> {
+        if !self.fingerprint.matches(eden_bytes) {
+            return Err("inspect_column was given a different file from the one scanned".into());
+        }
+        let column = match self.column_index.get(&(x.div_euclid(16), y.div_euclid(16))) {
+            Some(&i) => Some(self.access.read_column(eden_bytes, &self.info, i)?),
+            None => None,
+        };
+        Ok(inspect::inspect(&self.info, column.as_deref().map(ColumnBands), x, y, mapping))
+    }
 }
 
 /// Scan a `.eden` world's surface into a [`WorldScan`] handle, for the region-picker map.
-/// Runs the *same* container-detection ladder as `convert()` (via `open_source`) so raw/ZIP/
-/// gzip worlds are all scannable, not just raw ones.
+/// Runs the *same* container-detection ladder as `convert()` (via `open_indexed_source`) so
+/// raw/ZIP/gzip worlds are all scannable, not just raw ones.
 #[wasm_bindgen]
 pub fn scan_world(eden_bytes: &[u8]) -> Result<WorldScan, JsValue> {
-    let mut src = open_source(eden_bytes).map_err(|e| JsValue::from_str(&e))?;
-    let digest = scan::scan_source(&mut src).map_err(|e| JsValue::from_str(&e))?;
-    Ok(WorldScan { digest })
+    WorldScan::new(eden_bytes, CHECKPOINT_INTERVAL).map_err(|e| JsValue::from_str(&e))
 }
 
 /// [`export::MAX_EXPORT_VOXELS`], for the web app's live region-size estimate — so the UI's
@@ -345,4 +490,21 @@ pub fn known_block_names_json() -> String {
         .map(|(name, id)| serde_json::json!({ "name": name, "id": id }))
         .collect();
     serde_json::to_string(&names).unwrap_or_default()
+}
+
+/// The full Minecraft 1.12 registry (R.1) as JSON: one record per block, by its current
+/// flattened name — `{name, legacy: {id, name}, properties, category, shapes, tags, rgb,
+/// top_rgb}` (`working/rules-engine-plan-2026-10-30.md` §4.5). `properties` lists only what
+/// 1.12 can store; `rgb` is `null` until `tools/gen_colors.py` has been run. Will replace
+/// [`known_block_names_json`] once the picker moves over (U.3).
+#[wasm_bindgen]
+pub fn registry_json() -> String {
+    mc112::registry_json()
+}
+
+/// The orientation table (Stage O.1) as JSON: per directional Eden id, its shape, family,
+/// compass direction (north = map-up) and solid sides. See `orientation.rs`.
+#[wasm_bindgen]
+pub fn orientation_table_json() -> String {
+    orientation::table_json()
 }

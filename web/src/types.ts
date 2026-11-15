@@ -47,6 +47,103 @@ export interface BlockEntry {
   paint_colors?: Record<string, BlockRef>;
 }
 
+/**
+ * One problem with a mapping file, from the converter's `check_mapping_json()` (Stage R.2,
+ * `working/rules-engine-plan-2026-10-30.md` §8). Key UI on `code` and `path`.
+ */
+export interface MappingDiagnostic {
+  severity: "fatal" | "error" | "warning" | "info";
+  code: string;
+  rule_id: string | null;
+  rule_index: number | null;
+  path: string;
+  message: string;
+  hint: string | null;
+}
+
+/**
+ * `check_mapping_json()`'s result: the file as a schema-3 rules mapping (user layer only;
+ * `null` if it couldn't be read at all), and what's wrong with it. Rules with an error are
+ * skipped when converting — the block keeps its default — rather than failing the conversion.
+ */
+export interface MappingCheck {
+  mapping: unknown | null;
+  diagnostics: MappingDiagnostic[];
+  migrated_from: number | null;
+}
+
+/** A converted block as the converter reports it (`resolve_combos_json` / `explain_json`). */
+export interface MappingResult {
+  /** Flattened name, e.g. `minecraft:spruce_stairs`; `null` if 1.12 state has no registry entry. */
+  block: string | null;
+  properties: Record<string, string> | null;
+  legacy: { id: number; meta: number };
+  rgb: [number, number, number] | null;
+}
+
+/** Which layer produced a combo. `rule_index` indexes the file's `rules`. */
+export interface MappingSource {
+  layer: "user" | "default" | "fallback";
+  rule_index: number | null;
+  rule_id: string | null;
+  label: string | null;
+}
+
+/** A shape a material had no slot for, and what it used instead. */
+export interface ShapeFallbackInfo {
+  material: string;
+  wanted: string;
+  used: string;
+  message: string;
+}
+
+/** One entry of `resolve_combos_json()`'s array. */
+export interface ResolvedCombo {
+  type: number;
+  paint: number;
+  result: MappingResult;
+  source: MappingSource;
+  fallbacks: ShapeFallbackInfo[];
+}
+
+/** Returned instead of the normal payload when the mapping (or combo list) can't be read. */
+export interface BoundaryError {
+  error: MappingDiagnostic;
+}
+
+/** `explain_json()`'s result (rules-engine plan §9.1). */
+export interface MappingExplanation {
+  type: number;
+  paint: number;
+  eden: { name: string | null; shape: string; direction: string | null };
+  result: MappingResult;
+  source: MappingSource;
+  trace: { rule_id: string | null; rule_index: number; outcome: "won" | "falls_through" | "shadowed" | "skipped_error" }[];
+  fallbacks: ShapeFallbackInfo[];
+}
+
+/** One built-in material from `materials_json()`. Slots are flattened names (suffixes for dyed materials). */
+export interface MaterialInfo {
+  id: string;
+  label: string;
+  cube: string;
+  stairs: string | null;
+  slab: string | null;
+  fence: string | null;
+  wall: string | null;
+  door: string | null;
+  trapdoor: string | null;
+  pane: string | null;
+  stairs_fallback: string | null;
+}
+
+/** One built-in preset from `presets_json()`. */
+export interface PresetInfo {
+  id: string;
+  label: string;
+  rules: unknown[];
+}
+
 export interface BlockMapping {
   /** Mapping schema version. 2 since the block names replaced numeric (id, meta) pairs. */
   version?: number;

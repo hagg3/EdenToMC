@@ -6,12 +6,11 @@ import { parseOrientationTable, type OrientationEntry } from "./lib/orientationG
 import { ReportPanel } from "./components/ReportPanel";
 import { ColumnInspector } from "./components/ColumnInspector";
 import { RegionControls } from "./components/RegionControls";
-import { BlockMapping } from "./types";
+import { BlockMapping, MappingCheck } from "./types";
 import { WorldScanHandle, useWorldScan, type ColumnInspection } from "./hooks/useWorldScan";
-import {
-  chromeButton, chromeButtonAccent, glassPanel, recessedWell,
-  spinnerStyle, bannerStyle, colors, ACCENT_HEX,
-} from "./styles/designSystem";
+import { Banner, Box, Button, Checkbox, NumberField, Progress, Select, Well, type TabItem } from "./ui";
+import { Footer, HelpMain, LandingMain, MainSide, Masthead, Tabs } from "./shell/Shell";
+import { useHashTab, type TabId } from "./shell/useHashTab";
 
 type Phase = "idle" | "working" | "done" | "error";
 type ExportFormat = "mc" | "obj" | "vmf" | "json" | "vox";
@@ -19,6 +18,7 @@ type ExportFormat = "mc" | "obj" | "vmf" | "json" | "vox";
 type WasmModule = {
   convert: (bytes: Uint8Array, mappingJson?: string | null, optionsJson?: string | null) => Uint8Array<ArrayBufferLike>;
   migrate_mapping_json: (json: string) => string;
+  check_mapping_json: (json: string) => string;
   default_mapping_json: () => string;
   paint_colors_json: () => string;
   max_export_voxels: () => number;
@@ -82,6 +82,7 @@ export default function App() {
       wasmRef.current = {
         convert: api.convert,
         migrate_mapping_json: api.migrate_mapping_json,
+        check_mapping_json: api.check_mapping_json,
         default_mapping_json: api.default_mapping_json,
         paint_colors_json: api.paint_colors_json,
         max_export_voxels: api.max_export_voxels,
@@ -118,7 +119,7 @@ export default function App() {
   }, [mapInfo]);
 
   // Column inspector (O.4): re-read on a new click, and again when the mapping changes so the
-  // "→ Minecraft" results track the editor. A new scan clears the inspected spot.
+  // "to Minecraft" results track the editor. A new scan clears the inspected spot.
   useEffect(() => {
     if (!inspectAt || !fileBytes) { setInspection(null); setInspectError(null); return; }
     try {
@@ -239,264 +240,147 @@ export default function App() {
   const actionLabel = format === "mc" ? (working ? "Converting…" : "Convert") : (working ? "Exporting…" : "Export");
 
   const workspaceActive = !!(mapInfo && region);
+  const [hashTab, goTab] = useHashTab();
+  const tab: TabId = !workspaceActive && (hashTab === "blocks" || hashTab === "report") ? "world" : hashTab;
+  const loading = !wasmReady && phase !== "error";
+  const unknownCount = report?.unknown_block_types.length ?? 0;
+  const closeWorld = () => { setFile(null); setFileBytes(null); setZipBlob(null); setPhase("idle"); setStatus(""); clearScan(); };
 
-  return (
-    <div style={{ minHeight: "100vh", padding: "24px 16px 48px" }}>
-      <div style={{ maxWidth: workspaceActive ? 1280 : 820, margin: "0 auto" }}>
+  const tabItems: TabItem[] = [
+    { id: "world", label: "World", icon: "map" },
+    { id: "blocks", label: "Blocks", icon: "layers", disabled: !workspaceActive },
+    { id: "report", label: "Report", icon: "file-text", disabled: !workspaceActive, badge: unknownCount ? `⚠ ${unknownCount}` : undefined },
+    { id: "help", label: "Help", icon: "help-circle" },
+  ];
+  const facts = workspaceActive
+    ? [file?.name, report && `${report.columns_converted.toLocaleString()} columns`, report && `${report.digest_bands * 16}z`].filter(Boolean).join(" · ")
+    : undefined;
 
-        {/* Header */}
-        <header style={{ marginBottom: workspaceActive ? 16 : 32, textAlign: "center" }}>
-          <h1 style={{ fontSize: workspaceActive ? 22 : 32, fontWeight: 800, color: colors.TEXT, letterSpacing: "-0.02em", margin: 0 }}>
-            Eden → Minecraft Converter
-          </h1>
-          {!workspaceActive && (
-            <p style={{ color: colors.TEXT_MUTED, marginTop: 8, fontSize: 15 }}>
-              Convert <code>.eden</code> worlds to Java Minecraft 1.12 format — or export OBJ, Source VMF, JSON,
-              or VOX geometry for a picked region — entirely in your browser.
-            </p>
-          )}
-        </header>
+  const banner = status && (
+    <Banner tone={phase === "error" ? "error" : phase === "done" ? "ok" : "info"}>
+      {status}
+      {phase === "done" && format === "mc" && <> <a href="#help">How to install it</a></>}
+    </Banner>
+  );
 
-        {!wasmReady && phase !== "error" && (
-          <div style={bannerStyle("info")} role="status" aria-live="polite">
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
-              <span style={spinnerStyle(16)} aria-hidden="true" />
-              Loading converter…
-            </span>
+  const convertBox = (
+    <Box title="Convert">
+      <div className="stack">
+        <Select label="Output" value={format} onChange={e => setFormat(e.target.value as ExportFormat)} disabled={working}>
+          {FORMAT_LABELS.map(f => <option key={f.value} value={f.value}>{f.label}</option>)}
+        </Select>
+        <div className="row">
+          <div className="grow">
+            <Button tone="go" size="big" onClick={handleRun} disabled={!wasmReady || !fileBytes || working || overCap}>{actionLabel}</Button>
           </div>
-        )}
+          {phase === "done" && <Button tone="go" size="big" icon="download" aria-label="Download" onClick={handleDownload} />}
+        </div>
+        {working && <Progress label={format === "mc" ? "Converting" : "Exporting"} />}
+        {banner}
+      </div>
+    </Box>
+  );
 
-        {!workspaceActive ? (
-          <main>
-            <section aria-label="File upload" style={{ marginTop: !wasmReady && phase !== "error" ? 16 : 0 }}>
-              <DropZone onFile={handleFile} disabled={!wasmReady || working} />
-            </section>
-            {status && (
-              <div
-                style={bannerStyle(phase === "error" ? "error" : "info")}
-                role={phase === "error" ? "alert" : "status"}
-                aria-live={phase === "error" ? "assertive" : "polite"}
-              >
-                {status}
-              </div>
-            )}
-            {scanError && <div style={bannerStyle("error")} role="alert">{scanError}</div>}
-          </main>
-        ) : (
-          <main style={{ display: "grid", gridTemplateColumns: "1fr 320px", gap: 16, alignItems: "start" }}>
-            {/* Map panel */}
-            <div style={{ ...glassPanel({ padding: 12 }), height: "min(70vh, 720px)", display: "flex", flexDirection: "column" }}>
-              <WorldMap
-                mapInfo={mapInfo!} rgba={mapRgba} ids={mapIds} orientations={orientations}
-                region={region!} onRegionChange={handleRegionChange}
-                onInspect={(x, y) => setInspectAt({ x, y })} marker={inspectAt}
-              />
-            </div>
-
-            {/* Right rail */}
-            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-              {inspectAt && (
-                <ColumnInspector
-                  inspection={inspection}
-                  error={inspectError}
-                  orientations={orientations}
-                  paintRgb={paintRgb}
-                  onClose={() => setInspectAt(null)}
-                />
-              )}
-              {report && <ReportPanel report={report} />}
-
-              <div style={{ ...glassPanel({ padding: 14 }) }}>
-                <RegionControls
-                  region={region!}
-                  mapInfo={mapInfo!}
-                  onRegionChange={handleRegionChange}
-                  maxExportVoxels={maxExportVoxels}
-                  capApplies={capApplies}
-                />
-              </div>
-
-              <fieldset style={{ ...glassPanel({ padding: 14 }), border: "none" }}>
-                <legend style={legendStyle}>Options</legend>
-                <OptionToggle
-                  id="opt-vanilla-terrain"
-                  checked={vanillaTerrain}
-                  onChange={setVanillaTerrain}
-                  disabled={working || format !== "mc"}
-                  label="Fill empty chunks with vanilla Minecraft terrain"
-                  hint="Minecraft ZIP only. Default: void — leaves unconverted chunks empty."
-                />
-                {format === "vmf" && (
-                  <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 8, paddingTop: 8, borderTop: "1px solid rgba(255,255,255,.08)" }}>
-                    <label style={{ fontSize: 12, color: colors.TEXT_DIM, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                      Units per block
-                      <input
-                        type="number"
-                        min={1}
-                        value={unitsPerBlock}
-                        onChange={e => setUnitsPerBlock(Math.max(1, Number(e.target.value) || 1))}
-                        style={{ ...recessedWell({ padding: "3px 6px", borderRadius: 4 }), width: 64, fontSize: 12 }}
-                      />
-                    </label>
-                    <label style={{ fontSize: 12, color: colors.TEXT_DIM, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                      Texture mode
-                      <select
-                        value={vmfTextureMode}
-                        onChange={e => setVmfTextureMode(e.target.value as "dev" | "flat")}
-                        style={{ ...recessedWell({ padding: "3px 6px", borderRadius: 4 }), fontSize: 12 }}
-                      >
-                        <option value="dev">Dev texture (no sidecar)</option>
-                        <option value="flat">Flat color (writes materials)</option>
-                      </select>
-                    </label>
-                    <OptionToggle
-                      id="opt-vmf-merge"
-                      checked={vmfMergeAcrossMaterials}
-                      onChange={setVmfMergeAcrossMaterials}
-                      disabled={working}
-                      label="Merge across materials"
-                      hint="Fuse adjacent cells into boxes regardless of block type — fewer, bigger brushes."
-                    />
-                    <OptionToggle
-                      id="opt-vmf-shell"
-                      checked={vmfShell}
-                      onChange={setVmfShell}
-                      disabled={working}
-                      label="Add skybox shell"
-                      hint="Wraps the export in a hollow tools/toolsskybox box + sun + spawn."
-                    />
-                  </div>
-                )}
-              </fieldset>
-
-              <div style={{ ...glassPanel({ padding: 14 }) }}>
-                <div style={legendStyle}>Output format</div>
-                <select
-                  value={format}
-                  onChange={e => setFormat(e.target.value as ExportFormat)}
-                  disabled={working}
-                  style={{ ...recessedWell({ padding: "6px 8px", borderRadius: 6 }), width: "100%", fontSize: 13 }}
-                >
-                  {FORMAT_LABELS.map(f => <option key={f.value} value={f.value}>{f.label}</option>)}
-                </select>
-
-                <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-                  <button
-                    onClick={handleRun}
-                    disabled={!wasmReady || !fileBytes || working || overCap}
-                    style={{ ...chromeButtonAccent(!wasmReady || !fileBytes || working || overCap, undefined, undefined, { padding: "10px 18px", fontWeight: 700, fontSize: 13, flex: 1 }) }}
-                  >
-                    {working && <span style={spinnerStyle(14, { marginRight: 8, verticalAlign: "-2px" })} aria-hidden="true" />}
-                    {actionLabel}
-                  </button>
-                  {phase === "done" && (
-                    <button
-                      onClick={handleDownload}
-                      style={chromeButtonAccent(false, undefined, undefined, { padding: "10px 18px", fontWeight: 700, fontSize: 13 })}
-                    >
-                      ⬇
-                    </button>
-                  )}
-                </div>
-
-                <button
-                  onClick={() => { setFile(null); setFileBytes(null); setZipBlob(null); setPhase("idle"); setStatus(""); clearScan(); }}
-                  style={{ ...chromeButton(working, { padding: "6px 12px", fontSize: 12, marginTop: 8, width: "100%" }) }}
-                  disabled={working}
-                >
-                  ← Load a different world
-                </button>
-
-                {status && (
-                  <div
-                    style={{ ...bannerStyle(phase === "error" ? "error" : phase === "done" ? "success" : "info"), marginTop: 12 }}
-                    role={phase === "error" ? "alert" : "status"}
-                    aria-live={phase === "error" ? "assertive" : "polite"}
-                  >
-                    {status}
-                  </div>
-                )}
-                {phase === "done" && format === "mc" && <InstallInstructions />}
-              </div>
-
-              <div>
-                <button
-                  onClick={() => setShowMapping(v => !v)}
-                  aria-expanded={showMapping}
-                  aria-controls="block-mapping-editor"
-                  style={chromeButton(false, { padding: "8px 16px", fontSize: 12, width: "100%" })}
-                >
-                  {showMapping ? "▲ Hide" : "▼ Show"} block mapping editor
-                </button>
-              </div>
-            </div>
-
-            {showMapping && mapping && (
-              <div id="block-mapping-editor" style={{ gridColumn: "1 / -1" }}>
-                <BlockMappingEditor
-                  mapping={mapping}
-                  onChange={setMapping}
-                  migrate={json => wasmRef.current!.migrate_mapping_json(json)}
-                  paintRgb={paintRgb}
-                />
-              </div>
-            )}
-          </main>
+  const optionsBox = (
+    <Box title="Options">
+      <div className="stack">
+        <Checkbox checked={vanillaTerrain} onChange={e => setVanillaTerrain(e.target.checked)}
+          disabled={working || format !== "mc"} label="Fill empty chunks with vanilla terrain (Minecraft ZIP only)" />
+        {format === "vmf" && (
+          <>
+            <NumberField label="Units per block" min={1} value={unitsPerBlock}
+              onChange={e => setUnitsPerBlock(Math.max(1, Number(e.target.value) || 1))} />
+            <Select label="Texture mode" value={vmfTextureMode} onChange={e => setVmfTextureMode(e.target.value as "dev" | "flat")}>
+              <option value="dev">Dev texture (no sidecar)</option>
+              <option value="flat">Flat color (writes materials)</option>
+            </Select>
+            <Checkbox checked={vmfMergeAcrossMaterials} onChange={e => setVmfMergeAcrossMaterials(e.target.checked)}
+              disabled={working} label="Merge across materials" />
+            <Checkbox checked={vmfShell} onChange={e => setVmfShell(e.target.checked)} disabled={working} label="Add skybox shell" />
+          </>
         )}
       </div>
-    </div>
+    </Box>
   );
-}
 
-const legendStyle: React.CSSProperties = {
-  fontSize: 11, fontWeight: 600, color: colors.TEXT_MUTED, textTransform: "uppercase",
-  letterSpacing: "0.05em", marginBottom: 8,
-};
+  const panelBody = () => {
+    if (tab === "blocks") {
+      return mapping && (
+        <BlockMappingEditor
+          mapping={mapping}
+          onChange={setMapping}
+          migrate={json => wasmRef.current!.migrate_mapping_json(json)}
+          check={json => JSON.parse(wasmRef.current!.check_mapping_json(json)) as MappingCheck}
+          paintRgb={paintRgb}
+        />
+      );
+    }
+    if (tab === "report") return report && <ReportPanel report={report} />;
+    return (
+      <>
+        {report && (
+          <Box title="World">
+            <dl className="facts">
+              <dt>Name</dt><dd>{report.world_name || "(unnamed)"}</dd>
+              <dt>Format</dt><dd>v{report.version}, {report.digest_bands * 16}z</dd>
+              <dt>Columns</dt><dd>{report.columns_converted.toLocaleString()}</dd>
+            </dl>
+          </Box>
+        )}
+        <RegionControls region={region!} mapInfo={mapInfo!}
+          maxExportVoxels={maxExportVoxels} capApplies={capApplies} />
+        {optionsBox}
+      </>
+    );
+  };
 
-function OptionToggle({ id, checked, onChange, disabled, label, hint }: {
-  id: string;
-  checked: boolean;
-  onChange: (v: boolean) => void;
-  disabled?: boolean;
-  label: string;
-  hint?: string;
-}) {
+  let content: React.ReactNode;
+  if (tab === "help") {
+    content = <MainSide><HelpMain /></MainSide>;
+  } else if (!workspaceActive) {
+    content = (
+      <MainSide>
+        <LandingMain drop={
+          <DropZone onFile={handleFile} disabled={!wasmReady || working}>
+            {loading && <Banner>Loading converter…</Banner>}
+            {!loading && banner}
+            {scanError && <Banner tone="error">{scanError}</Banner>}
+          </DropZone>
+        } />
+      </MainSide>
+    );
+  } else {
+    content = (
+      <div className="ws">
+        <div className="ws__map">
+          <Well dark>
+            <WorldMap
+              mapInfo={mapInfo!} rgba={mapRgba} ids={mapIds} orientations={orientations}
+              region={region!} onRegionChange={handleRegionChange}
+              onInspect={(x, y) => setInspectAt({ x, y })} marker={inspectAt}
+            />
+            {inspectAt && (
+              <ColumnInspector inspection={inspection} error={inspectError} orientations={orientations}
+                paintRgb={paintRgb} onClose={() => setInspectAt(null)} />
+            )}
+          </Well>
+        </div>
+        <div className="ws__side">
+          <div className="ws__scroll">
+            {panelBody()}
+          </div>
+          <div className="ws__pin">{convertBox}</div>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <label
-      htmlFor={id}
-      style={{
-        display: "flex", alignItems: "flex-start", gap: 10,
-        cursor: disabled ? "not-allowed" : "pointer",
-        opacity: disabled ? 0.6 : 1,
-        marginTop: 6,
-      }}
-    >
-      <input
-        id={id}
-        type="checkbox"
-        checked={checked}
-        onChange={e => onChange(e.target.checked)}
-        disabled={disabled}
-        style={{ marginTop: 3, width: 16, height: 16, accentColor: ACCENT_HEX, flexShrink: 0 }}
-      />
-      <span style={{ fontSize: 12, color: colors.TEXT_DIM, lineHeight: 1.5 }}>
-        {label}
-        {hint && <span style={{ display: "block", color: colors.TEXT_MUTED, fontSize: 11, marginTop: 1 }}>{hint}</span>}
-      </span>
-    </label>
-  );
-}
-
-function InstallInstructions() {
-  return (
-    <div style={{ marginTop: 12, fontSize: 12 }}>
-      <div style={{ fontWeight: 700, marginBottom: 6, color: colors.TEXT }}>How to install in Minecraft</div>
-      <ol style={{ color: colors.TEXT_DIM, fontSize: 12, paddingLeft: 18, lineHeight: 1.8, margin: 0 }}>
-        <li>Extract the ZIP — you'll get <code>level.dat</code> and a <code>region/</code> folder.</li>
-        <li>Open your Minecraft saves folder: <code>~/.minecraft/saves/</code></li>
-        <li>Create a new folder and paste everything inside it.</li>
-        <li>Launch Minecraft 1.12.2 → Singleplayer.</li>
-      </ol>
+    <div className="page">
+      <Masthead facts={facts} onClose={closeWorld} closeDisabled={working} />
+      <Tabs items={tabItems} value={tab} onChange={id => goTab(id as TabId)} />
+      {content}
+      <Footer />
     </div>
   );
 }

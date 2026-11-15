@@ -58,6 +58,15 @@ export class WorldScan {
 }
 
 /**
+ * Read any mapping file (v1, v2 or v3), validate it, and return
+ * `{"mapping": <normalised v3, user layer only>, "diagnostics": […], "migrated_from": 1 | 2 | null}`
+ * (`working/rules-engine-plan-2026-10-30.md` §8–9). A file that can't be read at all
+ * (`json_syntax`, `unknown_schema`, `not_a_mapping`) gives `"mapping": null` and the one
+ * fatal diagnostic; anything else imports, with broken rules flagged and skipped.
+ */
+export function check_mapping_json(mapping_json: string): string;
+
+/**
  * Convert a `.eden` world to a Minecraft world ZIP.
  *
  * `options_json`, when present, deserializes to [`ConvertOptions`] — one evolving JSON blob
@@ -70,9 +79,21 @@ export class WorldScan {
 export function convert(eden_bytes: Uint8Array, mapping_json?: string | null, options_json?: string | null): Uint8Array;
 
 /**
- * Return the default block mapping as JSON (for the web UI to display).
+ * Classic as a v2 per-id table in 1.12 names, for the pre-Stage-U mapping editor. Delete
+ * with U (plan §9.2: `presets_json()` replaces it).
  */
 export function default_mapping_json(): string;
+
+/**
+ * The Eden block table (R.4) as JSON: per id 1–127, `{id, name, shape, direction, groups}`.
+ */
+export function eden_blocks_json(): string;
+
+/**
+ * Explain one combo (plan §9.1): the result, the winning layer/rule, the rule trace and any
+ * shape fallbacks. `{"error": …}` when the mapping can't be read.
+ */
+export function explain_json(mapping_json: string, block_type: number, paint: number): string;
 
 /**
  * Export a rectangular region of a `.eden` world to a static-geometry format.
@@ -85,11 +106,23 @@ export function default_mapping_json(): string;
 export function export_region(eden_bytes: Uint8Array, format: string, options_json?: string | null): Uint8Array;
 
 /**
+ * The block groups mapping rules can name (R.4): `[{id, label, members}]`.
+ */
+export function groups_json(): string;
+
+/**
  * Every Minecraft 1.12 block this converter can emit, as JSON `[{"name":…,"id":…}]`.
  * The web UI's block picker is built from this, so it cannot offer a block the writer
  * would reject.
  */
 export function known_block_names_json(): string;
+
+/**
+ * The built-in materials (R.3) with their slots: `[{id, label, cube, stairs, slab, fence, wall,
+ * door, trapdoor, pane, stairs_fallback}]`. Slots are flattened names, or suffixes for the dyed
+ * materials; `null` = 1.12 has none.
+ */
+export function materials_json(): string;
 
 /**
  * [`export::MAX_EXPORT_VOXELS`], for the web app's live region-size estimate — so the UI's
@@ -98,12 +131,10 @@ export function known_block_names_json(): string;
 export function max_export_voxels(): number;
 
 /**
- * Migrate a mapping file to the current schema and return it as JSON.
- *
- * Accepts either schema: the pre-Phase-6 numeric form (`{"id": 67, "meta": 2}`) or the
- * current named form (`{"name": "minecraft:stone_stairs", "properties": {…}}`). The web
- * app runs every imported file through this rather than migrating in TypeScript, so
- * there is exactly one implementation of the migration.
+ * Bring an imported v1/v2 mapping file up to the v2 named form the pre-Stage-U editor edits
+ * (numeric pairs renamed). Refuses a v3 file, which that editor can't show. Conversions
+ * don't need this — `convert()` reads every schema — and new code should use
+ * [`check_mapping_json`], which returns v3. Delete with U.
  */
 export function migrate_mapping_json(mapping_json: string): string;
 
@@ -122,6 +153,16 @@ export function orientation_table_json(): string;
 export function paint_colors_json(): string;
 
 /**
+ * The paint-grid row/column selectors (R.4): `{rows, cols, special}`, each `{id, paints}`.
+ */
+export function paint_selectors_json(): string;
+
+/**
+ * Built-in presets (plan §9.2): `[{id, label, rules}]`.
+ */
+export function presets_json(): string;
+
+/**
  * The full Minecraft 1.12 registry (R.1) as JSON: one record per block, by its current
  * flattened name — `{name, legacy: {id, name}, properties, category, shapes, tags, rgb,
  * top_rgb}` (`working/rules-engine-plan-2026-10-30.md` §4.5). `properties` lists only what
@@ -129,6 +170,13 @@ export function paint_colors_json(): string;
  * [`known_block_names_json`] once the picker moves over (U.3).
  */
 export function registry_json(): string;
+
+/**
+ * Resolve `combos_json` (`[[type, paint], …]`) under a mapping file (any schema; empty =
+ * Classic): per combo `{type, paint, result, source, fallbacks}`. An unreadable mapping or
+ * combo list gives `{"error": <diagnostic>}`. The palette's per-edit call.
+ */
+export function resolve_combos_json(mapping_json: string, combos_json: string): string;
 
 /**
  * Scan a `.eden` world's surface into a [`WorldScan`] handle, for the region-picker map.
@@ -142,15 +190,23 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_worldscan_free: (a: number, b: number) => void;
+    readonly check_mapping_json: (a: number, b: number) => [number, number];
     readonly convert: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly default_mapping_json: () => [number, number];
+    readonly eden_blocks_json: () => [number, number];
+    readonly explain_json: (a: number, b: number, c: number, d: number) => [number, number];
     readonly export_region: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
+    readonly groups_json: () => [number, number];
     readonly known_block_names_json: () => [number, number];
+    readonly materials_json: () => [number, number];
     readonly max_export_voxels: () => number;
     readonly migrate_mapping_json: (a: number, b: number) => [number, number, number, number];
     readonly orientation_table_json: () => [number, number];
     readonly paint_colors_json: () => [number, number];
+    readonly paint_selectors_json: () => [number, number];
+    readonly presets_json: () => [number, number];
     readonly registry_json: () => [number, number];
+    readonly resolve_combos_json: (a: number, b: number, c: number, d: number) => [number, number];
     readonly scan_world: (a: number, b: number) => [number, number, number];
     readonly worldscan_inspect_column: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
     readonly worldscan_map_info_json: (a: number) => [number, number];
@@ -160,8 +216,8 @@ export interface InitOutput {
     readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
-    readonly __externref_table_dealloc: (a: number) => void;
     readonly __wbindgen_free: (a: number, b: number, c: number) => void;
+    readonly __externref_table_dealloc: (a: number) => void;
     readonly __wbindgen_start: () => void;
 }
 

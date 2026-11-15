@@ -1,7 +1,11 @@
 import React, { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import type { MapInfo } from "../hooks/useWorldScan";
 import type { OrientationEntry } from "../lib/orientationGlyphs";
-import { colors, recessedWell, ACCENT_HEX } from "../styles/designSystem";
+import { Button, RangeSlider } from "../ui";
+
+/** The game's lime (--green-100) and map ground (--gray-900), as canvas needs literal colours. */
+const LIME = "#c6f175";
+const MAP_GROUND = "#1c1c1c";
 
 /** Mirrors the converter's `Region` (snake_case — matches the WASM JSON boundary directly,
  * see `converter/src/region.rs`'s doc comment on why this crate's JSON stays snake_case). */
@@ -104,9 +108,7 @@ export function WorldMap({ mapInfo, rgba, ids, orientations, region, onRegionCha
     return () => { cancelled = true; };
   }, [rgba, mapInfo.width, mapInfo.height]);
 
-  // Fit-to-view once per new map (dimension change), so a freshly scanned world starts
-  // fully visible instead of at 1:1 in the corner.
-  useEffect(() => {
+  const fit = useCallback(() => {
     const el = containerRef.current;
     if (!el || mapInfo.width === 0 || mapInfo.height === 0) return;
     const pad = 24;
@@ -121,8 +123,28 @@ export function WorldMap({ mapInfo, rgba, ids, orientations, region, onRegionCha
       tx: (el.clientWidth - mapInfo.width * s) / 2,
       ty: (el.clientHeight - mapInfo.height * s) / 2,
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mapInfo.width, mapInfo.height]);
+
+  // Fit-to-view once per new map (dimension change), so a freshly scanned world starts
+  // fully visible instead of at 1:1 in the corner.
+  useEffect(() => { fit(); }, [fit]);
+
+  const zoomBy = (factor: number) => {
+    const el = containerRef.current;
+    if (!el) return;
+    const mx = el.clientWidth / 2, my = el.clientHeight / 2;
+    setTransform(t => {
+      const newScale = Math.min(Math.max(t.scale * factor, 0.02), 64);
+      const wx = (mx - t.tx) / t.scale, wy = (my - t.ty) / t.scale;
+      return { scale: newScale, tx: mx - wx * newScale, ty: my - wy * newScale };
+    });
+  };
+
+  // Z range: the slider shows the dragged value at once, but a render_map call (via
+  // onRegionChange) only fires on release.
+  const [zLo, setZLo] = useState(region.z_min);
+  const [zHi, setZHi] = useState(region.z_max);
+  useEffect(() => { setZLo(region.z_min); setZHi(region.z_max); }, [region.z_min, region.z_max]);
 
   const draw = useCallback(() => {
     const canvas = canvasRef.current;
@@ -140,7 +162,7 @@ export function WorldMap({ mapInfo, rgba, ids, orientations, region, onRegionCha
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = "#0c0f0d";
+    ctx.fillStyle = MAP_GROUND;
     ctx.fillRect(0, 0, cw, ch);
     ctx.imageSmoothingEnabled = false;
 
@@ -196,8 +218,8 @@ export function WorldMap({ mapInfo, rgba, ids, orientations, region, onRegionCha
     const rx1 = (r.cx_max - bxMin + 1) * grid;
     const rz1 = (r.cz_max - bzMin + 1) * grid;
     ctx.lineWidth = Math.max(1 / scale, 0.5);
-    ctx.strokeStyle = ACCENT_HEX;
-    ctx.fillStyle = "rgba(74,222,128,0.10)";
+    ctx.strokeStyle = LIME;
+    ctx.fillStyle = "rgba(198,241,117,0.14)";
     ctx.fillRect(rx0, rz0, rx1 - rx0, rz1 - rz0);
     ctx.strokeRect(rx0, rz0, rx1 - rx0, rz1 - rz0);
 
@@ -221,7 +243,10 @@ export function WorldMap({ mapInfo, rgba, ids, orientations, region, onRegionCha
   useEffect(() => {
     const onResize = () => draw();
     window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    // The inspector strip opening or closing resizes the map without a window resize.
+    const ro = containerRef.current ? new ResizeObserver(onResize) : null;
+    if (ro && containerRef.current) ro.observe(containerRef.current);
+    return () => { window.removeEventListener("resize", onResize); ro?.disconnect(); };
   }, [draw]);
 
   const screenToWorld = (clientX: number, clientY: number) => {
@@ -378,42 +403,31 @@ export function WorldMap({ mapInfo, rgba, ids, orientations, region, onRegionCha
   };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 8, height: "100%" }}>
-      <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-        <button
-          onClick={() => setSelectMode(v => !v)}
-          aria-pressed={selectMode}
-          style={{
-            ...recessedWell({ padding: "6px 12px", fontSize: 12, cursor: "pointer" }),
-            boxShadow: selectMode
-              ? `inset 0 0 0 2px ${ACCENT_HEX}, inset 0 2px 3px rgba(0,0,0,.35)`
-              : "inset 0 0 0 1px rgba(0,0,0,.4), inset 0 2px 3px rgba(0,0,0,.35)",
-            color: selectMode ? ACCENT_HEX : colors.TEXT_DIM,
-          }}
-        >
-          {selectMode ? "✓ " : ""}Select region
-        </button>
-        <button
-          onClick={resetWholeWorld}
-          style={recessedWell({ padding: "6px 12px", fontSize: 12, cursor: "pointer", color: colors.TEXT_DIM })}
-        >
-          Whole world
-        </button>
-        <span style={{ fontSize: 11, color: colors.TEXT_MUTED }}>
-          Scroll to zoom · drag to pan · {selectMode ? "drag to draw a region" : "drag the box or its edges to adjust it · click to inspect a column"}
-        </span>
+    <div className="map">
+      <div className="maptool" role="toolbar" aria-label="Map tools">
+        <Button icon="plus" aria-label="Zoom in" onClick={() => zoomBy(1.5)} />
+        <Button aria-label="Zoom out" onClick={() => zoomBy(1 / 1.5)}>{"\u2212"}</Button>
+        <Button onClick={fit}>Fit</Button>
+        <Button pressed={selectMode} onClick={() => setSelectMode(v => !v)}>Select region</Button>
+        <Button onClick={resetWholeWorld}>Whole world</Button>
+        <div className="maptool__z">
+          <span aria-hidden="true">Z</span>
+          <RangeSlider min={0} max={mapInfo.world_max_z} lo={zLo} hi={zHi} label="Height range"
+            onChange={(lo, hi) => { setZLo(lo); setZHi(hi); }}
+            onCommit={(lo, hi) => onRegionChange({ ...regionRef.current, z_min: Math.min(lo, hi), z_max: Math.max(lo, hi) })} />
+          <span className="value">{zLo}{"\u2013"}{zHi}</span>
+        </div>
       </div>
-      <div
-        ref={containerRef}
-        style={{ ...recessedWell({ borderRadius: 8 }), flex: 1, minHeight: 320, position: "relative", overflow: "hidden" }}
-      >
+      <p className="maphint">
+        Scroll to zoom, drag to pan. {selectMode ? "Drag to draw a region." : "Drag the box or its edges to adjust it. Click to inspect a column."}
+      </p>
+      <div ref={containerRef} className="mapview">
         <canvas
           ref={canvasRef}
           onWheel={onWheel}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
-          style={{ display: "block", width: "100%", height: "100%", touchAction: "none" }}
         />
       </div>
     </div>

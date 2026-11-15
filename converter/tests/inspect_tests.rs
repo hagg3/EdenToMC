@@ -10,7 +10,7 @@ mod fixtures;
 #[path = "golden.rs"]
 mod golden;
 
-use eden_converter::block_map::{default_mapping, BlockRef, CompiledMapping};
+use eden_converter::block_map::{BlockRef, CompiledMapping};
 use eden_converter::inspect::{ColumnInspection, RunNote};
 use eden_converter::seek::{gzip_payload, zip_payload, IndexedOpener, Payload};
 use eden_converter::source::StreamOpener;
@@ -130,7 +130,7 @@ const CALIBRATION: &str = "tests/data/calibration-256z.eden";
 const ORIGIN: i32 = 4096 * 16;
 
 fn default_compiled() -> CompiledMapping {
-    CompiledMapping::compile(&default_mapping()).unwrap()
+    CompiledMapping::classic()
 }
 
 fn state(b: &BlockRef) -> (&str, Vec<(String, String)>) {

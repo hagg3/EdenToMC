@@ -16,7 +16,7 @@
 //! added without touching this one.
 
 use crate::anvil::AnvilArchive;
-use crate::block_map::{BlockMapping, CompiledMapping, McBlock};
+use crate::block_map::{CompiledMapping, Diagnostic, Mapping, McBlock};
 use crate::mc112::{is_door, DOOR_UPPER};
 use crate::eden::{anvil_voxel_idx, eden_voxel_idx, ColumnBands, WorldInfo};
 use crate::region::Region;
@@ -57,6 +57,9 @@ pub struct ConversionReport {
     /// (1.12 breaks a lone half on the first block update anyway). Counted on the output
     /// side, so it covers whatever the mapping turned into a door.
     pub orphan_door_halves: u64,
+    /// Everything parsing and compiling the mapping found (R.2): rules skipped for errors,
+    /// warnings, shadowed rules. Conversion goes ahead regardless (flag + skip).
+    pub mapping_diagnostics: Vec<Diagnostic>,
 }
 
 /// User-facing conversion choices, both already judged in `AUDIT-2026-08-22.md` §2.4/§2.6:
@@ -110,6 +113,11 @@ pub trait WorldWriter {
     fn orphan_door_halves(&self) -> u64 {
         0
     }
+
+    /// The mapping's diagnostics; see [`ConversionReport::mapping_diagnostics`].
+    fn mapping_diagnostics(&self) -> Vec<Diagnostic> {
+        Vec::new()
+    }
 }
 
 /// Minecraft Java Edition 1.12 (`DataVersion` 1343): numeric block IDs, Anvil regions.
@@ -126,17 +134,16 @@ pub struct Anvil112 {
 }
 
 impl Anvil112 {
-    /// Fails if the mapping names a Minecraft block or property value [`crate::mc112`]
-    /// does not model — a typo in an imported mapping surfaces here, before any voxel is
-    /// written, rather than as silent stone.
-    pub fn new(mapping: &BlockMapping, options: ConvertOptions) -> Result<Self, String> {
-        Ok(Anvil112 {
+    /// Compiles the mapping once. A broken rule doesn't stop the conversion: it was flagged
+    /// when parsed, is skipped here, and is listed in the report's `mapping_diagnostics`.
+    pub fn new(mapping: &Mapping, options: ConvertOptions) -> Self {
+        Anvil112 {
             archive: AnvilArchive::new(options.full_bright),
-            mapping: CompiledMapping::compile(mapping)?,
+            mapping: CompiledMapping::compile(mapping),
             options,
             unknown_seen: [0; 256],
             orphan_doors: 0,
-        })
+        }
     }
 
     /// The block written at a column-local position, for looking at a door's partner.
@@ -156,13 +163,20 @@ impl Anvil112 {
     }
 }
 
-/// 1.12 needs a door's two halves stacked, same door block, lower under upper. Column-local:
-/// the partner is always straight up or down, so this needs no neighbour window (Stage N).
-pub(crate) fn door_has_partner(mc: McBlock, below: McBlock, above: McBlock) -> bool {
+/// What a door half `mc` is written as, given the mapped blocks directly below and above it;
+/// `None` = a lone half, written as air (`orphan_door_halves`).
+///
+/// 1.12 needs a door's two halves stacked, lower under upper, **same door block**. An upper
+/// half over a lower half of *any* door takes the lower half's block (plan §5.4, R.3): a rule
+/// that re-blocks only the bottoms (66–69) still makes whole doors, rather than leaving
+/// Classic's oak tops over spruce bottoms and orphaning both. Column-local — the partner is
+/// always straight up or down, so this needs no neighbour window (Stage N). Classic is
+/// unaffected: its doors are all oak.
+pub(crate) fn door_half(mc: McBlock, below: McBlock, above: McBlock) -> Option<McBlock> {
     if mc.meta & DOOR_UPPER == 0 {
-        above.id == mc.id && above.meta & DOOR_UPPER != 0
+        (is_door(above.id) && above.meta & DOOR_UPPER != 0).then_some(mc)
     } else {
-        below.id == mc.id && below.meta & DOOR_UPPER == 0
+        (is_door(below.id) && below.meta & DOOR_UPPER == 0).then_some(McBlock::new(below.id, mc.meta))
     }
 }
 
@@ -195,16 +209,19 @@ impl WorldWriter for Anvil112 {
                         if block_type != 0 && !self.mapping.is_known(block_type) {
                             self.unknown_seen[block_type as usize] += 1;
                         }
-                        let mc = self.mapping.lookup(block_type, paint_byte);
+                        let mut mc = self.mapping.lookup(block_type, paint_byte);
                         if mc.id == 0 {
                             continue;
                         }
                         if is_door(mc.id) {
                             let below = self.output_at(&bands, ex, ez, abs_z - 1);
                             let above = self.output_at(&bands, ex, ez, abs_z + 1);
-                            if !door_has_partner(mc, below, above) {
-                                self.orphan_doors += 1;
-                                continue;
+                            match door_half(mc, below, above) {
+                                Some(half) => mc = half,
+                                None => {
+                                    self.orphan_doors += 1;
+                                    continue;
+                                }
                             }
                         }
                         has_blocks = true;
@@ -245,6 +262,10 @@ impl WorldWriter for Anvil112 {
 
     fn orphan_door_halves(&self) -> u64 {
         self.orphan_doors
+    }
+
+    fn mapping_diagnostics(&self) -> Vec<Diagnostic> {
+        self.mapping.diagnostics().to_vec()
     }
 
     fn into_files(self, info: &WorldInfo) -> Result<Vec<(String, Vec<u8>)>, String> {
@@ -341,17 +362,18 @@ pub fn convert_columns<S: ColumnSource + ?Sized, W: WorldWriter>(
         unknown_block_types: writer.unknown_block_types(),
         columns_skipped_by_region,
         orphan_door_halves: writer.orphan_door_halves(),
+        mapping_diagnostics: writer.mapping_diagnostics(),
     })
 }
 
 /// Read a source to completion with the 1.12 writer and package the result.
 pub fn convert_source<S: ColumnSource + ?Sized>(
     src: &mut S,
-    mapping: BlockMapping,
+    mapping: Mapping,
     options: ConvertOptions,
 ) -> Result<(Vec<u8>, ConversionReport), String> {
     let region = options.region;
-    let mut writer = Anvil112::new(&mapping, options)?;
+    let mut writer = Anvil112::new(&mapping, options);
     let report = convert_columns(src, &mut writer, region.as_ref())?;
     let files = writer.into_files(src.info())?;
     Ok((package_zip(files)?, report))

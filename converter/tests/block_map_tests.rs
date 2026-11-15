@@ -9,7 +9,7 @@ mod fixtures;
 mod golden;
 
 use eden_converter::block_map::{
-    default_mapping, mapping_from_json, BlockRef, CompiledMapping, McBlock, SCHEMA_VERSION,
+    legacy_mapping_from_json, mapping_from_json, CompiledMapping, McBlock, V2_SCHEMA_VERSION,
 };
 use eden_converter::mc112;
 use eden_converter::pipeline::ConvertOptions;
@@ -19,7 +19,11 @@ use golden::read_zip_entry;
 use std::collections::BTreeMap;
 
 fn compiled() -> CompiledMapping {
-    CompiledMapping::compile(&default_mapping()).expect("the default mapping must compile")
+    CompiledMapping::classic()
+}
+
+fn compile_json(json: &str) -> CompiledMapping {
+    CompiledMapping::compile(&mapping_from_json(json).expect("mapping should parse"))
 }
 
 /// `(id, meta)` for one Eden type, unpainted.
@@ -44,15 +48,14 @@ fn default_mapping_exports_named_block_states() {
         "no numeric (id, meta) pair should survive into the exported mapping"
     );
     assert!(json.contains("\"facing\":\"south\""), "stair facings should be properties");
-    assert!(json.contains(&format!("\"version\":{SCHEMA_VERSION}")));
+    assert!(json.contains(&format!("\"version\":{V2_SCHEMA_VERSION}")));
 }
 
 #[test]
 fn exported_mapping_round_trips() {
     let json = default_mapping_json();
-    let reparsed = mapping_from_json(&json).expect("our own export must parse");
     let a = compiled();
-    let b = CompiledMapping::compile(&reparsed).unwrap();
+    let b = compile_json(&json);
     for t in 0..=255u8 {
         for paint in [0u8, 1, 19, 54, 200] {
             assert_eq!(
@@ -82,7 +85,10 @@ fn every_modelled_block_state_round_trips_through_numeric() {
 }
 
 #[test]
-fn an_unknown_block_name_is_rejected_rather_than_silently_stone() {
+fn an_unknown_block_name_is_flagged_and_skipped_not_silent() {
+    // R.2 (plan §0, "broken rules: flag and skip"): before it, a typo failed the whole
+    // conversion. Now the entry becomes a flagged rule, skipped, so type 2 keeps its Classic
+    // block — and the report says why.
     let json = r#"{"version":2,"blocks":{"2":{"unpainted":{"name":"minecraft:unobtainium"},"painted_family":"none"}}}"#;
     let data = FixtureWorld::new()
         .version(4)
@@ -91,20 +97,28 @@ fn an_unknown_block_name_is_rejected_rather_than_silently_stone() {
         .build();
     // Via `convert_with_report`, not `convert`: the latter builds a `JsValue`, which only
     // exists on the wasm target.
-    let err = convert_with_report(&data, Some(json), ConvertOptions::default())
-        .expect_err("a typo'd block name must fail the conversion");
-    assert!(err.contains("unobtainium"), "the error should name the offending block: {err}");
+    let (_zip, report) = convert_with_report(&data, Some(json), ConvertOptions::default())
+        .expect("a typo'd block name must not fail the conversion");
+    let d = report
+        .mapping_diagnostics
+        .iter()
+        .find(|d| d.code == "invalid_legacy_block")
+        .expect("the typo should be reported");
+    assert!(d.message.contains("unobtainium"), "the diagnostic should name the block: {d:?}");
+    assert_eq!(compile_json(json).lookup(2, 0), McBlock::new(1, 0), "Classic stone");
 }
 
 // ── legacy migration ─────────────────────────────────────────────────────────
 
 #[test]
-fn legacy_numeric_mapping_migrates_losslessly() {
+fn legacy_numeric_mapping_migrates_losslessly_for_the_v2_editor() {
     // `tests/data/legacy-default-mapping.json` is the pre-Phase-6 `default_mapping_json()`
-    // output, i.e. exactly what a user's exported mapping file looks like.
+    // output, i.e. exactly what a user's exported mapping file looks like. The pre-U editor
+    // imports it as a v2 table (`migrate_mapping_json`): numbers become names, nothing else.
     let legacy: serde_json::Value = serde_json::from_str(LEGACY_MAPPING_JSON).unwrap();
-    let migrated = mapping_from_json(LEGACY_MAPPING_JSON).expect("legacy mapping must load");
-    let map = CompiledMapping::compile(&migrated).expect("migrated mapping must compile");
+    let migrated = legacy_mapping_from_json(LEGACY_MAPPING_JSON).expect("legacy mapping must load");
+    let table = eden_converter::block_map::v2_table(&migrated).expect("migrated mapping must compile");
+    let unpainted = |table: &[McBlock], t: u8| (table[t as usize * 256].id, table[t as usize * 256].meta);
 
     let entries = legacy["blocks"].as_object().unwrap();
     assert_eq!(entries.len(), 111, "the legacy fixture covers Eden types 1–111");
@@ -114,7 +128,7 @@ fn legacy_numeric_mapping_migrates_losslessly() {
         let id = entry["unpainted"]["id"].as_u64().unwrap() as u8;
         let meta = entry["unpainted"]["meta"].as_u64().unwrap() as u8;
         assert_eq!(
-            unpainted(&map, t),
+            unpainted(&table, t),
             (id, meta),
             "type {t} converts differently after migration"
         );
@@ -125,16 +139,19 @@ fn legacy_numeric_mapping_migrates_losslessly() {
         );
     }
 
-    assert_eq!(migrated.version, SCHEMA_VERSION);
+    assert_eq!(migrated.version, V2_SCHEMA_VERSION);
 }
 
 #[test]
-fn a_migrated_mapping_keeps_its_own_paint_behaviour() {
-    // Phase 6 gave sand a painted family in the *default* mapping. A user's legacy file
-    // said "none", and migration must not quietly upgrade it — their world should keep
-    // converting the way their file says.
-    let map = CompiledMapping::compile(&mapping_from_json(LEGACY_MAPPING_JSON).unwrap()).unwrap();
-    assert_eq!(map.lookup(4, 19), McBlock::new(12, 0), "legacy painted sand stays plain sand");
+fn an_old_full_table_export_picks_up_todays_defaults() {
+    // Phase 6 gave sand a painted family in the default mapping; the pre-Phase-6 file says
+    // "none". Since R.2 (plan §0, Q6 — reversing the Phase 6 behaviour this test used to
+    // pin) a slot equal to any shipped default is untouched, so the file migrates to no
+    // rules at all and follows today's Classic.
+    let mapping = mapping_from_json(LEGACY_MAPPING_JSON).unwrap();
+    assert!(mapping.rules.is_empty(), "{:?}", mapping.rules.iter().map(|r| &r.json).collect::<Vec<_>>());
+    let map = CompiledMapping::compile(&mapping);
+    assert_eq!(map.lookup(4, 19), McBlock::new(159, 14), "painted sand is terracotta now");
     assert_eq!(
         compiled().lookup(4, 19),
         McBlock::new(159, 14),
@@ -150,20 +167,26 @@ fn migrate_mapping_json_rewrites_a_legacy_file_in_named_form() {
     // Idempotent: migrating an already-migrated file is a no-op.
     let twice = migrate_mapping_json(&out).unwrap();
     assert_eq!(
-        mapping_from_json(&twice).unwrap().blocks.len(),
-        mapping_from_json(&out).unwrap().blocks.len()
+        legacy_mapping_from_json(&twice).unwrap().blocks.len(),
+        legacy_mapping_from_json(&out).unwrap().blocks.len()
     );
 }
 
 #[test]
-fn a_numeric_pair_the_table_does_not_model_survives_migration() {
-    // Hand-edited mappings can name an (id, meta) with no modelled block state. Migration
-    // keeps the pair rather than failing, so the file still converts.
-    let json = r#"{"blocks":{"2":{"unpainted":{"id":250,"meta":3},"painted_family":"none"}}}"#;
+fn a_numeric_pair_1_12_has_no_state_for_is_flagged_and_skipped() {
+    // Hand-edited mappings can name an (id, meta) 1.12 has no block state for. Until R.2 the
+    // pair was written raw; now (plan §6.5) the rule is kept, flagged `invalid_legacy_block`
+    // and skipped, and the type keeps its Classic block.
+    // 1.12 assigns no block to id 253.
+    let json = r#"{"blocks":{"2":{"unpainted":{"id":253,"meta":0},"painted_family":"none"}}}"#;
     let mapping = mapping_from_json(json).expect("an unmodelled pair must not fail the parse");
-    assert!(matches!(mapping.blocks[&2].unpainted, BlockRef::Numeric(_)));
-    let map = CompiledMapping::compile(&mapping).unwrap();
-    assert_eq!(map.lookup(2, 0), McBlock::new(250, 3));
+    assert_eq!(mapping.rules.len(), 1);
+    assert!(mapping.rules[0].body.is_none());
+    assert_eq!(mapping.diagnostics[0].code, "invalid_legacy_block");
+    assert_eq!(CompiledMapping::compile(&mapping).lookup(2, 0), McBlock::new(1, 0));
+    // The v2 editor's import still keeps the pair, so the user can see and fix it there.
+    let v2 = legacy_mapping_from_json(json).unwrap();
+    assert!(matches!(v2.blocks[&2].unpainted, eden_converter::block_map::BlockRef::Numeric(_)));
 }
 
 // ── fidelity: ramps ──────────────────────────────────────────────────────────
@@ -299,7 +322,7 @@ fn lava_can_still_be_mapped_back_to_glowstone() {
     // Worlds that use lava as a light source (neon signs) want the old behaviour; the
     // mapping editor has to be able to express it.
     let json = r#"{"version":2,"blocks":{"23":{"unpainted":{"name":"minecraft:glowstone"},"painted_family":"none"}}}"#;
-    let map = CompiledMapping::compile(&mapping_from_json(json).unwrap()).unwrap();
+    let map = compile_json(json);
     assert_eq!(map.lookup(23, 0), McBlock::new(89, 0));
 }
 

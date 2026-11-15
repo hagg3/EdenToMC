@@ -5,8 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
-    "preview": "vite preview"
+    "build": "node scripts/check-style.mjs && tsc && vite build",
+    "preview": "vite preview",
+    "check-style": "node scripts/check-style.mjs"
   },
   "dependencies": {
     "react": "^18.3.1",

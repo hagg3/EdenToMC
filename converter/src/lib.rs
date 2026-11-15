@@ -15,14 +15,19 @@ pub mod block_map;
 pub mod colors;
 pub mod digest;
 pub mod eden;
+pub mod eden_blocks;
+pub mod explain;
 pub mod export;
+pub mod historical_defaults;
 pub mod inspect;
 pub mod level_dat;
+pub mod materials;
 pub mod mc112;
 pub mod nbt;
 pub mod orientation;
 pub mod pipeline;
 pub mod region;
+pub mod rules;
 pub mod scan;
 pub mod seek;
 pub mod source;
@@ -71,8 +76,8 @@ pub fn convert_with_report(
     options: ConvertOptions,
 ) -> Result<(Vec<u8>, ConversionReport), String> {
     let mapping = match mapping_json {
-        Some(json) => block_map::mapping_from_json(json)?,
-        None => block_map::default_mapping(),
+        Some(json) if !json.is_empty() => block_map::mapping_from_json(json).map_err(|d| d.to_string())?,
+        _ => block_map::Mapping::classic(),
     };
     let mut src = open_source(eden_bytes)?;
     convert_source(&mut src, mapping, options)
@@ -183,23 +188,94 @@ pub fn open_indexed_source(eden_bytes: &[u8], interval: u64) -> Result<AnySource
     Ok(AnySource::Indexed(src, gzip))
 }
 
-/// Return the default block mapping as JSON (for the web UI to display).
+/// Classic as a v2 per-id table in 1.12 names, for the pre-Stage-U mapping editor. Delete
+/// with U (plan §9.2: `presets_json()` replaces it).
 #[wasm_bindgen]
 pub fn default_mapping_json() -> String {
     let m = block_map::default_mapping();
     serde_json::to_string(&m).unwrap_or_default()
 }
 
-/// Migrate a mapping file to the current schema and return it as JSON.
-///
-/// Accepts either schema: the pre-Phase-6 numeric form (`{"id": 67, "meta": 2}`) or the
-/// current named form (`{"name": "minecraft:stone_stairs", "properties": {…}}`). The web
-/// app runs every imported file through this rather than migrating in TypeScript, so
-/// there is exactly one implementation of the migration.
+/// Bring an imported v1/v2 mapping file up to the v2 named form the pre-Stage-U editor edits
+/// (numeric pairs renamed). Refuses a v3 file, which that editor can't show. Conversions
+/// don't need this — `convert()` reads every schema — and new code should use
+/// [`check_mapping_json`], which returns v3. Delete with U.
 #[wasm_bindgen]
 pub fn migrate_mapping_json(mapping_json: &str) -> Result<String, JsValue> {
-    let mapping = block_map::mapping_from_json(mapping_json).map_err(|e| JsValue::from_str(&e))?;
+    let mapping = block_map::legacy_mapping_from_json(mapping_json).map_err(|e| JsValue::from_str(&e))?;
     serde_json::to_string(&mapping).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// Read any mapping file (v1, v2 or v3), validate it, and return
+/// `{"mapping": <normalised v3, user layer only>, "diagnostics": […], "migrated_from": 1 | 2 | null}`
+/// (`working/rules-engine-plan-2026-10-30.md` §8–9). A file that can't be read at all
+/// (`json_syntax`, `unknown_schema`, `not_a_mapping`) gives `"mapping": null` and the one
+/// fatal diagnostic; anything else imports, with broken rules flagged and skipped.
+#[wasm_bindgen]
+pub fn check_mapping_json(mapping_json: &str) -> String {
+    check_mapping(mapping_json).to_string()
+}
+
+/// [`check_mapping_json`] as a `serde_json::Value`.
+pub fn check_mapping(mapping_json: &str) -> serde_json::Value {
+    match block_map::mapping_from_json(mapping_json) {
+        Ok(m) => {
+            let compiled = block_map::CompiledMapping::compile(&m);
+            serde_json::json!({
+                "mapping": m.to_json(),
+                "diagnostics": compiled.diagnostics(),
+                "migrated_from": m.migrated_from,
+            })
+        }
+        Err(fatal) => serde_json::json!({ "mapping": null, "diagnostics": [fatal], "migrated_from": null }),
+    }
+}
+
+/// The built-in materials (R.3) with their slots: `[{id, label, cube, stairs, slab, fence, wall,
+/// door, trapdoor, pane, stairs_fallback}]`. Slots are flattened names, or suffixes for the dyed
+/// materials; `null` = 1.12 has none.
+#[wasm_bindgen]
+pub fn materials_json() -> String {
+    explain::materials().to_string()
+}
+
+/// Built-in presets (plan §9.2): `[{id, label, rules}]`.
+#[wasm_bindgen]
+pub fn presets_json() -> String {
+    explain::presets().to_string()
+}
+
+/// Resolve `combos_json` (`[[type, paint], …]`) under a mapping file (any schema; empty =
+/// Classic): per combo `{type, paint, result, source, fallbacks}`. An unreadable mapping or
+/// combo list gives `{"error": <diagnostic>}`. The palette's per-edit call.
+#[wasm_bindgen]
+pub fn resolve_combos_json(mapping_json: &str, combos_json: &str) -> String {
+    explain::resolve_combos(mapping_json, combos_json).to_string()
+}
+
+/// Explain one combo (plan §9.1): the result, the winning layer/rule, the rule trace and any
+/// shape fallbacks. `{"error": …}` when the mapping can't be read.
+#[wasm_bindgen]
+pub fn explain_json(mapping_json: &str, block_type: u8, paint: u8) -> String {
+    explain::explain(mapping_json, block_type, paint).to_string()
+}
+
+/// The Eden block table (R.4) as JSON: per id 1–127, `{id, name, shape, direction, groups}`.
+#[wasm_bindgen]
+pub fn eden_blocks_json() -> String {
+    eden_blocks::eden_blocks_json()
+}
+
+/// The block groups mapping rules can name (R.4): `[{id, label, members}]`.
+#[wasm_bindgen]
+pub fn groups_json() -> String {
+    eden_blocks::groups_json()
+}
+
+/// The paint-grid row/column selectors (R.4): `{rows, cols, special}`, each `{id, paints}`.
+#[wasm_bindgen]
+pub fn paint_selectors_json() -> String {
+    eden_blocks::paint_selectors_json()
 }
 
 /// The paint colour palette (`colors::PAINT_RGB`, index 0 = no-paint sentinel, 1–54 = the
@@ -336,11 +412,11 @@ impl WorldScan {
         mapping_json: Option<String>,
     ) -> Result<String, JsValue> {
         let mapping = match mapping_json.as_deref() {
-            Some(json) if !json.is_empty() => block_map::mapping_from_json(json),
-            _ => Ok(block_map::default_mapping()),
-        }
-        .and_then(|m| block_map::CompiledMapping::compile(&m))
-        .map_err(|e| JsValue::from_str(&e))?;
+            Some(json) if !json.is_empty() => block_map::mapping_from_json(json)
+                .map(|m| block_map::CompiledMapping::compile(&m))
+                .map_err(|d| JsValue::from_str(&d.to_string()))?,
+            _ => block_map::CompiledMapping::classic(),
+        };
         let result = self.inspect(eden_bytes, x, y, &mapping).map_err(|e| JsValue::from_str(&e))?;
         serde_json::to_string(&result).map_err(|e| JsValue::from_str(&e.to_string()))
     }

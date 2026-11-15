@@ -68,8 +68,13 @@ The committed `web/src/wasm/` bundle is rebuilt by CI on push, but **not** by
 | `eden.rs` | `.eden` format: `EdenHeader::parse`, directory parsing, chunk-size detection, `ColumnBands` |
 | `source.rs` | `ColumnSource`: `SliceSource` (raw) and `StreamSource<O: StreamOpener>` (ZIP, gzip) |
 | `pipeline.rs` | The one conversion loop: `convert_columns`, `WorldWriter`/`Anvil112`, `ConversionReport`, `package_zip` |
-| `block_map.rs` | Eden block type + paint byte → a named block state; `CompiledMapping` flattens the whole mapping for the per-voxel path |
-| `mc112.rs` | `minecraft:*` name + properties ↔ 1.12 `{id, meta}`, in two vocabularies: **flattened (1.21) names** over the full generated registry (`flat_to_numeric` / `flat_from_numeric` / `find_block` / `registry_json()`, R.1, for schema v3), and the **frozen 1.12-name table** (`to_numeric` / `from_numeric`) that v1/v2 files and today's Classic mapping use. Also runs backwards, to migrate legacy numeric mapping files |
+| `block_map.rs` | The **Classic** default layer in flattened names (`classic_entry`); `CompiledMapping` — user rules → preset → Classic → stone, flattened to a 256 × 256 table for the per-voxel path, plus per-combo `source`; the v1/v2 per-id types and `migrate_v2` (R.2) |
+| `rules.rs` *(R.2)* | Mapping schema v3: parse, normalise, `Diagnostic` (flag + skip), outputs (explicit block with directional auto-fill, material → `materials.rs`) |
+| `materials.rs` *(R.3)* | The 80 built-in materials (`{"material": "spruce"}`): slots `cube stairs slab fence wall door trapdoor pane` + `stairs_fallback`; `Material::produce` resolves per Eden shape (ramp → stairs with the Eden facing → borrowed stairs → cube; door → its door → `oak_door`; portal/fluid/plant fall through), recording each `ShapeFallback`. Ids are file format: add, don't rename |
+| `explain.rs` *(R.5)* | `resolve_combos_json` / `explain_json` / `materials_json` / `presets_json`: recompile per call, per-combo result + source + rule trace; unreadable input → `{"error": diagnostic}` |
+| `eden_blocks.rs` *(R.4)* | Eden names, `EdenShape` per id, rule groups (`ramps`, `wood_family`, …), paint selectors; `eden_blocks_json`/`groups_json`/`paint_selectors_json` |
+| `historical_defaults.rs` *(R.2)* | Every shipped default mapping as numbers; migration treats a slot equal to any of them as untouched. **Append Classic here whenever it changes** |
+| `mc112.rs` | `minecraft:*` name + properties ↔ 1.12 `{id, meta}`, in two vocabularies: **flattened (1.21) names** over the full generated registry (`flat_to_numeric` / `flat_from_numeric` / `find_block` / `registry_json()`, R.1, for schema v3), and the **frozen 1.12-name table** (`to_numeric` / `from_numeric`) that v1/v2 files use (Classic moved to flattened names in R.2). Also runs backwards, to migrate legacy numeric mapping files |
 | `mc112_registry.rs`, `mc112_colors.rs` *(R.1)* | **Generated, don't edit.** Every 1.12 state by flattened name, with stored-only properties, legacy `(id, meta)`, category, shape, safety tags; aliases, collisions, 1.21-only names. From `converter/tools/gen_registry.py` over vendored PrismarineJS `minecraft-data` (`tools/data/`). Colours from `tools/gen_colors.py`, run 2026-10-30 on the user's 1.12.2 jar: 433 of 449 blocks coloured, the 16 left null are entity-rendered or invisible (air, barrier, chests, signs, bed, banners, skulls, portals, structure_void, moving_piston). `TEXTURE_OVERRIDES` in the script covers fluids, plants, shulker boxes, `*_wood`, infested blocks |
 | `nbt.rs` | Big-endian NBT writer + zlib helper |
 | `orientation.rs` *(O.1)* | Per directional Eden id (ramps, wedges, doors, portals): shape, family, compass direction (north = map-up), solid sides; `orientation_table_json()` WASM export |
@@ -207,7 +212,7 @@ terrain.
 `24–39` ramps (4 families × S/W/N/E), `40–55` wedges, `56` shingles, `57` neon, `58` glass,
 `59–61` water ¾/½/¼, `62–64` lava ¾/½/¼, `66–70` doors, `71` golden cube, `72` lightbox,
 `73` flower, `74` steel, `75–79` portals, `82–111` expansion pack,
-`112–127` the 2026-08 game update's blocks. Full list in `converter/src/block_map.rs`.
+`112–127` the 2026-08 game update's blocks. Full list in `converter/src/eden_blocks.rs`.
 
 ✅ **`112–127` mapped in Phase 6.** Their names come from the game's `Constants.h` (`~/emod`), but
 no stock art exists, so each reuses its donor block's mapping exactly, per VuencEdit's donor table
@@ -247,6 +252,14 @@ Not done in this phase: an in-game load test in real Minecraft (audit's stated g
 verify before relying on the void generator or the spawn fix on a real save.
 
 ## Block mapping — the schema is symbolic, the writer is numeric
+
+✅ **Since R.2 (2026-11-15) mapping files are schema 3: ordered rules over a Classic default layer**
+(`working/rules-engine-plan-2026-10-30.md`, as-built §6.1). v3 names blocks in flattened (1.21) names; v1/v2 per-id
+tables (below) are read in 1.12 names and migrated to `imported` rules on load, with slots equal to any shipped default
+dropped. A broken rule never fails a conversion: it is flagged in `ConversionReport::mapping_diagnostics` and skipped.
+Only unreadable JSON / a newer schema refuses a file. `check_mapping_json()` is the v3 entry point; the pre-Stage-U
+editor still edits v2 through `default_mapping_json()` / `migrate_mapping_json()`. What follows describes the v2 schema
+and the Phase 6 decisions that Classic still embodies.
 
 ✅ **Changed in Phase 6 (2026-08-22).** The mapping file users export and import names
 blocks and their properties; only `mc112.rs` knows numbers.
@@ -288,7 +301,8 @@ blocks and their properties; only `mc112.rs` knows numbers.
 **Deliberately not done in Phase 6** (decided, not forgotten): wedges 40–55 stay
 walls/fences rather than corner stairs (since F.3: full blocks); doors 66–70 stay five
 identical plain doors (since F.4: lower halves with facing S/W/N/E + an upper half, lone
-halves → air, counted in `ConversionReport::orphan_door_halves`); ladder
+halves → air, counted in `ConversionReport::orphan_door_halves`; since R.3 an upper half takes the door block
+of the lower half below it, `pipeline::door_half`); ladder
 (18) and vine (22) stay jungle planks and mossy cobblestone, because 1.12's real ladder and
 vine are attachment blocks that pop off without a supporting wall. Ramps and wedges also
 keep `painted_family: "none"` — 1.12 has no coloured stairs, so honouring paint there would
@@ -346,7 +360,7 @@ replace a slope with a solid cube, and the shape is worth more than the hue.
 - **The release profile is `opt-level = "z"` with `wasm-opt` disabled.** Measured: a 74 MB
   world converts in 1.3 s, so this is fine; don't "optimise" it without measuring.
 - **Tests live in `converter/tests/`** (`fixtures.rs`, `golden.rs`, `parse_tests.rs`,
-  `conversion_tests.rs`, `block_map_tests.rs`, `testers.rs`, plus
+  `conversion_tests.rs`, `block_map_tests.rs`, `rules_tests.rs` (R.2 gates), `testers.rs`, plus
   `tests/data/legacy-default-mapping.json`) and CI runs `cargo test` plus
   `cargo clippy --all-targets -- -D warnings`. The golden-output tests canonicalize each
   `.mca` before hashing, so they pin content rather than sector placement or ZIP

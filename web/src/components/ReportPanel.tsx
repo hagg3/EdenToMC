@@ -1,55 +1,46 @@
 import React from "react";
 import type { ScanReport } from "../hooks/useWorldScan";
-import { colors, recessedWell } from "../styles/designSystem";
 import { EDEN_BLOCK_NAMES } from "../types";
+import { Banner, Box, Table } from "../ui";
 
 interface Props {
   report: ScanReport;
 }
 
-/** World metadata surfaced from the scan's `ConversionReport` — not shown anywhere in the
- * UI before Phase 9; previously the report existed only for Rust tests to inspect. */
+/** The Report tab: what the scan found, and which block types the mapping does not cover. */
 export function ReportPanel({ report }: Props) {
+  const unknown = report.unknown_block_types;
   return (
-    <div style={{ ...recessedWell({ padding: 14, borderRadius: 8 }), fontSize: 12 }}>
-      <div style={{ fontWeight: 700, color: colors.TEXT, marginBottom: 8, fontSize: 13 }}>
-        {report.world_name || "(unnamed world)"}
-      </div>
-      <Row label="Format version" value={String(report.version)} />
-      <Row label="Bands / max height" value={`${report.digest_bands} bands (0–${report.digest_bands * 16 - 1})`} />
-      <Row label="Chunk-size rule" value={report.chunk_size_rule} />
-      <Row label="Directory rows" value={`${report.directory_rows} (${report.rejected_rows} rejected)`} />
-      <Row label="Columns scanned" value={String(report.columns_converted)} />
-      {report.columns_truncated > 0 && <Row label="Columns truncated" value={String(report.columns_truncated)} warn />}
-      <Row label="Digest sample step" value={`${report.digest_step} block${report.digest_step === 1 ? "" : "s"}/sample`} />
-
-      {report.unknown_block_types.length > 0 && (
-        <div style={{ marginTop: 10, paddingTop: 8, borderTop: "1px solid rgba(255,255,255,.08)" }}>
-          <div style={{ color: colors.TEXT_MUTED, marginBottom: 4, fontSize: 11, textTransform: "uppercase", letterSpacing: "0.04em" }}>
-            Unmapped block types (become stone)
+    <>
+      <Box title={report.world_name || "(unnamed world)"}>
+        <dl className="facts">
+          <dt>Format version</dt><dd>{report.version}</dd>
+          <dt>Bands / max height</dt><dd>{report.digest_bands} bands (0{"–"}{report.digest_bands * 16 - 1})</dd>
+          <dt>Chunk-size rule</dt><dd>{report.chunk_size_rule}</dd>
+          <dt>Directory rows</dt><dd>{report.directory_rows} ({report.rejected_rows} rejected)</dd>
+          <dt>Columns scanned</dt><dd>{report.columns_converted}</dd>
+          {report.columns_truncated > 0 && <><dt>Columns truncated</dt><dd className="warn">{"⚠"} {report.columns_truncated}</dd></>}
+          <dt>Digest sample step</dt><dd>{report.digest_step} block{report.digest_step === 1 ? "" : "s"}/sample</dd>
+        </dl>
+      </Box>
+      <Box title="Unmapped block types">
+        {unknown.length === 0 ? (
+          <Banner tone="ok">Every block type in this world has a mapping.</Banner>
+        ) : (
+          <div className="stack">
+            <p style={{ margin: 0 }}>These become stone.</p>
+            <Table
+              label="Unmapped block types"
+              rows={unknown}
+              rowKey={([type]) => String(type)}
+              columns={[
+                { key: "n", header: "Block", render: ([type]) => EDEN_BLOCK_NAMES[type] ?? `Block ${type}` },
+                { key: "c", header: "Voxels", num: true, render: ([, count]) => count.toLocaleString() },
+              ]}
+            />
           </div>
-          {report.unknown_block_types.slice(0, 8).map(([type, count]) => (
-            <div key={type} style={{ display: "flex", justifyContent: "space-between", color: colors.TEXT_DIM, padding: "1px 0" }}>
-              <span>{EDEN_BLOCK_NAMES[type] ?? `Block ${type}`}</span>
-              <span style={{ color: colors.TEXT_MUTED }}>{count.toLocaleString()} voxels</span>
-            </div>
-          ))}
-          {report.unknown_block_types.length > 8 && (
-            <div style={{ color: colors.TEXT_MUTED, marginTop: 2 }}>
-              …and {report.unknown_block_types.length - 8} more
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function Row({ label, value, warn }: { label: string; value: string; warn?: boolean }) {
-  return (
-    <div style={{ display: "flex", justifyContent: "space-between", padding: "2px 0" }}>
-      <span style={{ color: colors.TEXT_MUTED }}>{label}</span>
-      <span style={{ color: warn ? "#f2b84b" : colors.TEXT_DIM }}>{value}</span>
-    </div>
+        )}
+      </Box>
+    </>
   );
 }

@@ -1,0 +1,886 @@
+{
+  "version": 2,
+  "blocks": {
+    "1": {
+      "unpainted": {
+        "name": "minecraft:bedrock"
+      },
+      "painted_family": "none"
+    },
+    "2": {
+      "unpainted": {
+        "name": "minecraft:stone"
+      },
+      "painted_family": "concrete"
+    },
+    "3": {
+      "unpainted": {
+        "name": "minecraft:dirt"
+      },
+      "painted_family": "terracotta"
+    },
+    "4": {
+      "unpainted": {
+        "name": "minecraft:sand"
+      },
+      "painted_family": "terracotta"
+    },
+    "5": {
+      "unpainted": {
+        "name": "minecraft:leaves"
+      },
+      "painted_family": "wool"
+    },
+    "6": {
+      "unpainted": {
+        "name": "minecraft:log"
+      },
+      "painted_family": "terracotta"
+    },
+    "7": {
+      "unpainted": {
+        "name": "minecraft:planks"
+      },
+      "painted_family": "wool"
+    },
+    "8": {
+      "unpainted": {
+        "name": "minecraft:grass"
+      },
+      "painted_family": "concrete"
+    },
+    "9": {
+      "unpainted": {
+        "name": "minecraft:tnt"
+      },
+      "painted_family": "none"
+    },
+    "10": {
+      "unpainted": {
+        "name": "minecraft:cobblestone"
+      },
+      "painted_family": "concrete"
+    },
+    "11": {
+      "unpainted": {
+        "name": "minecraft:grass"
+      },
+      "painted_family": "concrete"
+    },
+    "12": {
+      "unpainted": {
+        "name": "minecraft:grass"
+      },
+      "painted_family": "concrete"
+    },
+    "13": {
+      "unpainted": {
+        "name": "minecraft:brick_block"
+      },
+      "painted_family": "concrete"
+    },
+    "14": {
+      "unpainted": {
+        "name": "minecraft:stonebrick"
+      },
+      "painted_family": "concrete"
+    },
+    "15": {
+      "unpainted": {
+        "name": "minecraft:ice"
+      },
+      "painted_family": "stained_glass"
+    },
+    "16": {
+      "unpainted": {
+        "name": "minecraft:quartz_block",
+        "properties": {
+          "variant": "chiseled"
+        }
+      },
+      "painted_family": "stained_glass"
+    },
+    "17": {
+      "unpainted": {
+        "name": "minecraft:carpet"
+      },
+      "painted_family": "wool"
+    },
+    "18": {
+      "unpainted": {
+        "name": "minecraft:planks",
+        "properties": {
+          "variant": "jungle"
+        }
+      },
+      "painted_family": "none"
+    },
+    "19": {
+      "unpainted": {
+        "name": "minecraft:wool"
+      },
+      "painted_family": "wool"
+    },
+    "20": {
+      "unpainted": {
+        "name": "minecraft:water"
+      },
+      "painted_family": "none"
+    },
+    "21": {
+      "unpainted": {
+        "name": "minecraft:fence"
+      },
+      "painted_family": "none"
+    },
+    "22": {
+      "unpainted": {
+        "name": "minecraft:mossy_cobblestone"
+      },
+      "painted_family": "none"
+    },
+    "23": {
+      "unpainted": {
+        "name": "minecraft:lava"
+      },
+      "painted_family": "none"
+    },
+    "24": {
+      "unpainted": {
+        "name": "minecraft:stone_stairs",
+        "properties": {
+          "facing": "south"
+        }
+      },
+      "painted_family": "none"
+    },
+    "25": {
+      "unpainted": {
+        "name": "minecraft:stone_stairs",
+        "properties": {
+          "facing": "west"
+        }
+      },
+      "painted_family": "none"
+    },
+    "26": {
+      "unpainted": {
+        "name": "minecraft:stone_stairs",
+        "properties": {
+          "facing": "north"
+        }
+      },
+      "painted_family": "none"
+    },
+    "27": {
+      "unpainted": {
+        "name": "minecraft:stone_stairs",
+        "properties": {
+          "facing": "east"
+        }
+      },
+      "painted_family": "none"
+    },
+    "28": {
+      "unpainted": {
+        "name": "minecraft:oak_stairs",
+        "properties": {
+          "facing": "south"
+        }
+      },
+      "painted_family": "none"
+    },
+    "29": {
+      "unpainted": {
+        "name": "minecraft:oak_stairs",
+        "properties": {
+          "facing": "west"
+        }
+      },
+      "painted_family": "none"
+    },
+    "30": {
+      "unpainted": {
+        "name": "minecraft:oak_stairs",
+        "properties": {
+          "facing": "north"
+        }
+      },
+      "painted_family": "none"
+    },
+    "31": {
+      "unpainted": {
+        "name": "minecraft:oak_stairs",
+        "properties": {
+          "facing": "east"
+        }
+      },
+      "painted_family": "none"
+    },
+    "32": {
+      "unpainted": {
+        "name": "minecraft:nether_brick_stairs",
+        "properties": {
+          "facing": "south"
+        }
+      },
+      "painted_family": "none"
+    },
+    "33": {
+      "unpainted": {
+        "name": "minecraft:nether_brick_stairs",
+        "properties": {
+          "facing": "west"
+        }
+      },
+      "painted_family": "none"
+    },
+    "34": {
+      "unpainted": {
+        "name": "minecraft:nether_brick_stairs",
+        "properties": {
+          "facing": "north"
+        }
+      },
+      "painted_family": "none"
+    },
+    "35": {
+      "unpainted": {
+        "name": "minecraft:nether_brick_stairs",
+        "properties": {
+          "facing": "east"
+        }
+      },
+      "painted_family": "none"
+    },
+    "36": {
+      "unpainted": {
+        "name": "minecraft:quartz_stairs",
+        "properties": {
+          "facing": "south"
+        }
+      },
+      "painted_family": "none"
+    },
+    "37": {
+      "unpainted": {
+        "name": "minecraft:quartz_stairs",
+        "properties": {
+          "facing": "west"
+        }
+      },
+      "painted_family": "none"
+    },
+    "38": {
+      "unpainted": {
+        "name": "minecraft:quartz_stairs",
+        "properties": {
+          "facing": "north"
+        }
+      },
+      "painted_family": "none"
+    },
+    "39": {
+      "unpainted": {
+        "name": "minecraft:quartz_stairs",
+        "properties": {
+          "facing": "east"
+        }
+      },
+      "painted_family": "none"
+    },
+    "40": {
+      "unpainted": {
+        "name": "minecraft:stone"
+      },
+      "painted_family": "concrete"
+    },
+    "41": {
+      "unpainted": {
+        "name": "minecraft:stone"
+      },
+      "painted_family": "concrete"
+    },
+    "42": {
+      "unpainted": {
+        "name": "minecraft:stone"
+      },
+      "painted_family": "concrete"
+    },
+    "43": {
+      "unpainted": {
+        "name": "minecraft:stone"
+      },
+      "painted_family": "concrete"
+    },
+    "44": {
+      "unpainted": {
+        "name": "minecraft:planks"
+      },
+      "painted_family": "wool"
+    },
+    "45": {
+      "unpainted": {
+        "name": "minecraft:planks"
+      },
+      "painted_family": "wool"
+    },
+    "46": {
+      "unpainted": {
+        "name": "minecraft:planks"
+      },
+      "painted_family": "wool"
+    },
+    "47": {
+      "unpainted": {
+        "name": "minecraft:planks"
+      },
+      "painted_family": "wool"
+    },
+    "48": {
+      "unpainted": {
+        "name": "minecraft:nether_brick"
+      },
+      "painted_family": "none"
+    },
+    "49": {
+      "unpainted": {
+        "name": "minecraft:nether_brick"
+      },
+      "painted_family": "none"
+    },
+    "50": {
+      "unpainted": {
+        "name": "minecraft:nether_brick"
+      },
+      "painted_family": "none"
+    },
+    "51": {
+      "unpainted": {
+        "name": "minecraft:nether_brick"
+      },
+      "painted_family": "none"
+    },
+    "52": {
+      "unpainted": {
+        "name": "minecraft:ice"
+      },
+      "painted_family": "stained_glass"
+    },
+    "53": {
+      "unpainted": {
+        "name": "minecraft:ice"
+      },
+      "painted_family": "stained_glass"
+    },
+    "54": {
+      "unpainted": {
+        "name": "minecraft:ice"
+      },
+      "painted_family": "stained_glass"
+    },
+    "55": {
+      "unpainted": {
+        "name": "minecraft:ice"
+      },
+      "painted_family": "stained_glass"
+    },
+    "56": {
+      "unpainted": {
+        "name": "minecraft:nether_brick"
+      },
+      "painted_family": "none"
+    },
+    "57": {
+      "unpainted": {
+        "name": "minecraft:concrete"
+      },
+      "painted_family": "concrete"
+    },
+    "58": {
+      "unpainted": {
+        "name": "minecraft:glass"
+      },
+      "painted_family": "stained_glass"
+    },
+    "59": {
+      "unpainted": {
+        "name": "minecraft:water",
+        "properties": {
+          "level": "2"
+        }
+      },
+      "painted_family": "none"
+    },
+    "60": {
+      "unpainted": {
+        "name": "minecraft:water",
+        "properties": {
+          "level": "4"
+        }
+      },
+      "painted_family": "none"
+    },
+    "61": {
+      "unpainted": {
+        "name": "minecraft:water",
+        "properties": {
+          "level": "6"
+        }
+      },
+      "painted_family": "none"
+    },
+    "62": {
+      "unpainted": {
+        "name": "minecraft:lava",
+        "properties": {
+          "level": "2"
+        }
+      },
+      "painted_family": "none"
+    },
+    "63": {
+      "unpainted": {
+        "name": "minecraft:lava",
+        "properties": {
+          "level": "4"
+        }
+      },
+      "painted_family": "none"
+    },
+    "64": {
+      "unpainted": {
+        "name": "minecraft:lava",
+        "properties": {
+          "level": "6"
+        }
+      },
+      "painted_family": "none"
+    },
+    "65": {
+      "unpainted": {
+        "name": "minecraft:red_flower"
+      },
+      "painted_family": "none"
+    },
+    "66": {
+      "unpainted": {
+        "name": "minecraft:wooden_door",
+        "properties": {
+          "facing": "south",
+          "half": "lower"
+        }
+      },
+      "painted_family": "none"
+    },
+    "67": {
+      "unpainted": {
+        "name": "minecraft:wooden_door",
+        "properties": {
+          "facing": "west",
+          "half": "lower"
+        }
+      },
+      "painted_family": "none"
+    },
+    "68": {
+      "unpainted": {
+        "name": "minecraft:wooden_door",
+        "properties": {
+          "facing": "north",
+          "half": "lower"
+        }
+      },
+      "painted_family": "none"
+    },
+    "69": {
+      "unpainted": {
+        "name": "minecraft:wooden_door",
+        "properties": {
+          "facing": "east",
+          "half": "lower"
+        }
+      },
+      "painted_family": "none"
+    },
+    "70": {
+      "unpainted": {
+        "name": "minecraft:wooden_door",
+        "properties": {
+          "half": "upper",
+          "hinge": "left"
+        }
+      },
+      "painted_family": "none"
+    },
+    "71": {
+      "unpainted": {
+        "name": "minecraft:gold_block"
+      },
+      "painted_family": "none"
+    },
+    "72": {
+      "unpainted": {
+        "name": "minecraft:glowstone"
+      },
+      "painted_family": "none"
+    },
+    "73": {
+      "unpainted": {
+        "name": "minecraft:red_flower"
+      },
+      "painted_family": "none"
+    },
+    "74": {
+      "unpainted": {
+        "name": "minecraft:iron_block"
+      },
+      "painted_family": "none"
+    },
+    "75": {
+      "unpainted": {
+        "name": "minecraft:end_portal_frame"
+      },
+      "painted_family": "none"
+    },
+    "76": {
+      "unpainted": {
+        "name": "minecraft:end_portal_frame"
+      },
+      "painted_family": "none"
+    },
+    "77": {
+      "unpainted": {
+        "name": "minecraft:end_portal_frame"
+      },
+      "painted_family": "none"
+    },
+    "78": {
+      "unpainted": {
+        "name": "minecraft:end_portal_frame"
+      },
+      "painted_family": "none"
+    },
+    "79": {
+      "unpainted": {
+        "name": "minecraft:end_portal_frame"
+      },
+      "painted_family": "none"
+    },
+    "80": {
+      "unpainted": {
+        "name": "minecraft:stone"
+      },
+      "painted_family": "concrete"
+    },
+    "81": {
+      "unpainted": {
+        "name": "minecraft:tnt"
+      },
+      "painted_family": "none"
+    },
+    "82": {
+      "unpainted": {
+        "name": "minecraft:grass"
+      },
+      "painted_family": "concrete"
+    },
+    "83": {
+      "unpainted": {
+        "name": "minecraft:cobblestone"
+      },
+      "painted_family": "concrete"
+    },
+    "84": {
+      "unpainted": {
+        "name": "minecraft:stone"
+      },
+      "painted_family": "concrete"
+    },
+    "85": {
+      "unpainted": {
+        "name": "minecraft:dirt"
+      },
+      "painted_family": "terracotta"
+    },
+    "86": {
+      "unpainted": {
+        "name": "minecraft:sand"
+      },
+      "painted_family": "terracotta"
+    },
+    "87": {
+      "unpainted": {
+        "name": "minecraft:tnt"
+      },
+      "painted_family": "none"
+    },
+    "88": {
+      "unpainted": {
+        "name": "minecraft:planks"
+      },
+      "painted_family": "wool"
+    },
+    "89": {
+      "unpainted": {
+        "name": "minecraft:nether_brick"
+      },
+      "painted_family": "none"
+    },
+    "90": {
+      "unpainted": {
+        "name": "minecraft:glass"
+      },
+      "painted_family": "stained_glass"
+    },
+    "91": {
+      "unpainted": {
+        "name": "minecraft:concrete"
+      },
+      "painted_family": "concrete"
+    },
+    "92": {
+      "unpainted": {
+        "name": "minecraft:log"
+      },
+      "painted_family": "terracotta"
+    },
+    "93": {
+      "unpainted": {
+        "name": "minecraft:leaves"
+      },
+      "painted_family": "wool"
+    },
+    "94": {
+      "unpainted": {
+        "name": "minecraft:brick_block"
+      },
+      "painted_family": "concrete"
+    },
+    "95": {
+      "unpainted": {
+        "name": "minecraft:stonebrick"
+      },
+      "painted_family": "concrete"
+    },
+    "96": {
+      "unpainted": {
+        "name": "minecraft:vine"
+      },
+      "painted_family": "none"
+    },
+    "97": {
+      "unpainted": {
+        "name": "minecraft:planks",
+        "properties": {
+          "variant": "jungle"
+        }
+      },
+      "painted_family": "none"
+    },
+    "98": {
+      "unpainted": {
+        "name": "minecraft:ice"
+      },
+      "painted_family": "stained_glass"
+    },
+    "99": {
+      "unpainted": {
+        "name": "minecraft:quartz_block",
+        "properties": {
+          "variant": "chiseled"
+        }
+      },
+      "painted_family": "stained_glass"
+    },
+    "100": {
+      "unpainted": {
+        "name": "minecraft:carpet"
+      },
+      "painted_family": "wool"
+    },
+    "101": {
+      "unpainted": {
+        "name": "minecraft:wool"
+      },
+      "painted_family": "wool"
+    },
+    "102": {
+      "unpainted": {
+        "name": "minecraft:cobblestone_wall"
+      },
+      "painted_family": "none"
+    },
+    "103": {
+      "unpainted": {
+        "name": "minecraft:fence"
+      },
+      "painted_family": "none"
+    },
+    "104": {
+      "unpainted": {
+        "name": "minecraft:cobblestone_wall"
+      },
+      "painted_family": "none"
+    },
+    "105": {
+      "unpainted": {
+        "name": "minecraft:cobblestone_wall"
+      },
+      "painted_family": "none"
+    },
+    "106": {
+      "unpainted": {
+        "name": "minecraft:fence"
+      },
+      "painted_family": "none"
+    },
+    "107": {
+      "unpainted": {
+        "name": "minecraft:water"
+      },
+      "painted_family": "none"
+    },
+    "108": {
+      "unpainted": {
+        "name": "minecraft:lava"
+      },
+      "painted_family": "none"
+    },
+    "109": {
+      "unpainted": {
+        "name": "minecraft:red_flower"
+      },
+      "painted_family": "none"
+    },
+    "110": {
+      "unpainted": {
+        "name": "minecraft:glowstone"
+      },
+      "painted_family": "none"
+    },
+    "111": {
+      "unpainted": {
+        "name": "minecraft:iron_block"
+      },
+      "painted_family": "none"
+    },
+    "112": {
+      "unpainted": {
+        "name": "minecraft:red_sandstone"
+      },
+      "painted_family": "none"
+    },
+    "113": {
+      "unpainted": {
+        "name": "minecraft:stained_hardened_clay",
+        "properties": {
+          "color": "gray"
+        }
+      },
+      "painted_family": "none"
+    },
+    "114": {
+      "unpainted": {
+        "name": "minecraft:wool",
+        "properties": {
+          "color": "cyan"
+        }
+      },
+      "painted_family": "none"
+    },
+    "115": {
+      "unpainted": {
+        "name": "minecraft:stained_hardened_clay",
+        "properties": {
+          "color": "brown"
+        }
+      },
+      "painted_family": "none"
+    },
+    "116": {
+      "unpainted": {
+        "name": "minecraft:obsidian"
+      },
+      "painted_family": "none"
+    },
+    "117": {
+      "unpainted": {
+        "name": "minecraft:sponge"
+      },
+      "painted_family": "none"
+    },
+    "118": {
+      "unpainted": {
+        "name": "minecraft:dirt",
+        "properties": {
+          "variant": "coarse_dirt"
+        }
+      },
+      "painted_family": "none"
+    },
+    "119": {
+      "unpainted": {
+        "name": "minecraft:grass"
+      },
+      "painted_family": "none"
+    },
+    "120": {
+      "unpainted": {
+        "name": "minecraft:mossy_cobblestone"
+      },
+      "painted_family": "none"
+    },
+    "121": {
+      "unpainted": {
+        "name": "minecraft:concrete",
+        "properties": {
+          "color": "purple"
+        }
+      },
+      "painted_family": "none"
+    },
+    "122": {
+      "unpainted": {
+        "name": "minecraft:stained_hardened_clay",
+        "properties": {
+          "color": "orange"
+        }
+      },
+      "painted_family": "none"
+    },
+    "123": {
+      "unpainted": {
+        "name": "minecraft:snow"
+      },
+      "painted_family": "none"
+    },
+    "124": {
+      "unpainted": {
+        "name": "minecraft:end_stone"
+      },
+      "painted_family": "none"
+    },
+    "125": {
+      "unpainted": {
+        "name": "minecraft:stone",
+        "properties": {
+          "variant": "andesite"
+        }
+      },
+      "painted_family": "none"
+    },
+    "126": {
+      "unpainted": {
+        "name": "minecraft:stonebrick"
+      },
+      "painted_family": "none"
+    },
+    "127": {
+      "unpainted": {
+        "name": "minecraft:prismarine"
+      },
+      "painted_family": "none"
+    }
+  }
+}

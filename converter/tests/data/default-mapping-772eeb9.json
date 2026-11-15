@@ -1,0 +1,781 @@
+{
+  "blocks": {
+    "1": {
+      "unpainted": {
+        "id": 7,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "2": {
+      "unpainted": {
+        "id": 1,
+        "meta": 0
+      },
+      "painted_family": "concrete"
+    },
+    "3": {
+      "unpainted": {
+        "id": 3,
+        "meta": 0
+      },
+      "painted_family": "terracotta"
+    },
+    "4": {
+      "unpainted": {
+        "id": 24,
+        "meta": 2
+      },
+      "painted_family": "none"
+    },
+    "5": {
+      "unpainted": {
+        "id": 18,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "6": {
+      "unpainted": {
+        "id": 17,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "7": {
+      "unpainted": {
+        "id": 5,
+        "meta": 0
+      },
+      "painted_family": "wool"
+    },
+    "8": {
+      "unpainted": {
+        "id": 2,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "9": {
+      "unpainted": {
+        "id": 46,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "10": {
+      "unpainted": {
+        "id": 4,
+        "meta": 0
+      },
+      "painted_family": "concrete"
+    },
+    "11": {
+      "unpainted": {
+        "id": 2,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "12": {
+      "unpainted": {
+        "id": 2,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "13": {
+      "unpainted": {
+        "id": 45,
+        "meta": 0
+      },
+      "painted_family": "concrete"
+    },
+    "14": {
+      "unpainted": {
+        "id": 98,
+        "meta": 0
+      },
+      "painted_family": "concrete"
+    },
+    "15": {
+      "unpainted": {
+        "id": 79,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "16": {
+      "unpainted": {
+        "id": 155,
+        "meta": 1
+      },
+      "painted_family": "stained_glass"
+    },
+    "17": {
+      "unpainted": {
+        "id": 171,
+        "meta": 0
+      },
+      "painted_family": "wool"
+    },
+    "18": {
+      "unpainted": {
+        "id": 5,
+        "meta": 3
+      },
+      "painted_family": "none"
+    },
+    "19": {
+      "unpainted": {
+        "id": 35,
+        "meta": 0
+      },
+      "painted_family": "wool"
+    },
+    "20": {
+      "unpainted": {
+        "id": 9,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "21": {
+      "unpainted": {
+        "id": 85,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "22": {
+      "unpainted": {
+        "id": 48,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "23": {
+      "unpainted": {
+        "id": 11,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "24": {
+      "unpainted": {
+        "id": 67,
+        "meta": 1
+      },
+      "painted_family": "none"
+    },
+    "25": {
+      "unpainted": {
+        "id": 67,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "26": {
+      "unpainted": {
+        "id": 67,
+        "meta": 3
+      },
+      "painted_family": "none"
+    },
+    "27": {
+      "unpainted": {
+        "id": 67,
+        "meta": 2
+      },
+      "painted_family": "none"
+    },
+    "28": {
+      "unpainted": {
+        "id": 53,
+        "meta": 1
+      },
+      "painted_family": "none"
+    },
+    "29": {
+      "unpainted": {
+        "id": 53,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "30": {
+      "unpainted": {
+        "id": 53,
+        "meta": 3
+      },
+      "painted_family": "none"
+    },
+    "31": {
+      "unpainted": {
+        "id": 53,
+        "meta": 2
+      },
+      "painted_family": "none"
+    },
+    "32": {
+      "unpainted": {
+        "id": 114,
+        "meta": 1
+      },
+      "painted_family": "none"
+    },
+    "33": {
+      "unpainted": {
+        "id": 114,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "34": {
+      "unpainted": {
+        "id": 114,
+        "meta": 3
+      },
+      "painted_family": "none"
+    },
+    "35": {
+      "unpainted": {
+        "id": 114,
+        "meta": 2
+      },
+      "painted_family": "none"
+    },
+    "36": {
+      "unpainted": {
+        "id": 156,
+        "meta": 1
+      },
+      "painted_family": "none"
+    },
+    "37": {
+      "unpainted": {
+        "id": 156,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "38": {
+      "unpainted": {
+        "id": 156,
+        "meta": 3
+      },
+      "painted_family": "none"
+    },
+    "39": {
+      "unpainted": {
+        "id": 156,
+        "meta": 2
+      },
+      "painted_family": "none"
+    },
+    "40": {
+      "unpainted": {
+        "id": 139,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "41": {
+      "unpainted": {
+        "id": 139,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "42": {
+      "unpainted": {
+        "id": 139,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "43": {
+      "unpainted": {
+        "id": 139,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "44": {
+      "unpainted": {
+        "id": 85,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "45": {
+      "unpainted": {
+        "id": 85,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "46": {
+      "unpainted": {
+        "id": 85,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "47": {
+      "unpainted": {
+        "id": 85,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "48": {
+      "unpainted": {
+        "id": 139,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "49": {
+      "unpainted": {
+        "id": 139,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "50": {
+      "unpainted": {
+        "id": 139,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "51": {
+      "unpainted": {
+        "id": 139,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "52": {
+      "unpainted": {
+        "id": 139,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "53": {
+      "unpainted": {
+        "id": 139,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "54": {
+      "unpainted": {
+        "id": 139,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "55": {
+      "unpainted": {
+        "id": 139,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "56": {
+      "unpainted": {
+        "id": 112,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "57": {
+      "unpainted": {
+        "id": 251,
+        "meta": 0
+      },
+      "painted_family": "concrete"
+    },
+    "58": {
+      "unpainted": {
+        "id": 20,
+        "meta": 0
+      },
+      "painted_family": "stained_glass"
+    },
+    "59": {
+      "unpainted": {
+        "id": 9,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "60": {
+      "unpainted": {
+        "id": 9,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "61": {
+      "unpainted": {
+        "id": 9,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "62": {
+      "unpainted": {
+        "id": 89,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "63": {
+      "unpainted": {
+        "id": 89,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "64": {
+      "unpainted": {
+        "id": 11,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "65": {
+      "unpainted": {
+        "id": 38,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "66": {
+      "unpainted": {
+        "id": 64,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "67": {
+      "unpainted": {
+        "id": 64,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "68": {
+      "unpainted": {
+        "id": 64,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "69": {
+      "unpainted": {
+        "id": 64,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "70": {
+      "unpainted": {
+        "id": 64,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "71": {
+      "unpainted": {
+        "id": 41,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "72": {
+      "unpainted": {
+        "id": 89,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "73": {
+      "unpainted": {
+        "id": 38,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "74": {
+      "unpainted": {
+        "id": 42,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "75": {
+      "unpainted": {
+        "id": 120,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "76": {
+      "unpainted": {
+        "id": 120,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "77": {
+      "unpainted": {
+        "id": 120,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "78": {
+      "unpainted": {
+        "id": 120,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "79": {
+      "unpainted": {
+        "id": 120,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "80": {
+      "unpainted": {
+        "id": 1,
+        "meta": 0
+      },
+      "painted_family": "concrete"
+    },
+    "81": {
+      "unpainted": {
+        "id": 46,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "82": {
+      "unpainted": {
+        "id": 2,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "83": {
+      "unpainted": {
+        "id": 4,
+        "meta": 0
+      },
+      "painted_family": "concrete"
+    },
+    "84": {
+      "unpainted": {
+        "id": 1,
+        "meta": 0
+      },
+      "painted_family": "concrete"
+    },
+    "85": {
+      "unpainted": {
+        "id": 3,
+        "meta": 0
+      },
+      "painted_family": "terracotta"
+    },
+    "86": {
+      "unpainted": {
+        "id": 24,
+        "meta": 2
+      },
+      "painted_family": "none"
+    },
+    "87": {
+      "unpainted": {
+        "id": 46,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "88": {
+      "unpainted": {
+        "id": 5,
+        "meta": 0
+      },
+      "painted_family": "wool"
+    },
+    "89": {
+      "unpainted": {
+        "id": 112,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "90": {
+      "unpainted": {
+        "id": 20,
+        "meta": 0
+      },
+      "painted_family": "stained_glass"
+    },
+    "91": {
+      "unpainted": {
+        "id": 251,
+        "meta": 0
+      },
+      "painted_family": "concrete"
+    },
+    "92": {
+      "unpainted": {
+        "id": 17,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "93": {
+      "unpainted": {
+        "id": 18,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "94": {
+      "unpainted": {
+        "id": 45,
+        "meta": 0
+      },
+      "painted_family": "concrete"
+    },
+    "95": {
+      "unpainted": {
+        "id": 98,
+        "meta": 0
+      },
+      "painted_family": "concrete"
+    },
+    "96": {
+      "unpainted": {
+        "id": 106,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "97": {
+      "unpainted": {
+        "id": 5,
+        "meta": 3
+      },
+      "painted_family": "none"
+    },
+    "98": {
+      "unpainted": {
+        "id": 79,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "99": {
+      "unpainted": {
+        "id": 155,
+        "meta": 1
+      },
+      "painted_family": "stained_glass"
+    },
+    "100": {
+      "unpainted": {
+        "id": 171,
+        "meta": 0
+      },
+      "painted_family": "wool"
+    },
+    "101": {
+      "unpainted": {
+        "id": 35,
+        "meta": 0
+      },
+      "painted_family": "wool"
+    },
+    "102": {
+      "unpainted": {
+        "id": 139,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "103": {
+      "unpainted": {
+        "id": 85,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "104": {
+      "unpainted": {
+        "id": 139,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "105": {
+      "unpainted": {
+        "id": 139,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "106": {
+      "unpainted": {
+        "id": 85,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "107": {
+      "unpainted": {
+        "id": 9,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "108": {
+      "unpainted": {
+        "id": 11,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "109": {
+      "unpainted": {
+        "id": 38,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "110": {
+      "unpainted": {
+        "id": 89,
+        "meta": 0
+      },
+      "painted_family": "none"
+    },
+    "111": {
+      "unpainted": {
+        "id": 42,
+        "meta": 0
+      },
+      "painted_family": "none"
+    }
+  }
+}

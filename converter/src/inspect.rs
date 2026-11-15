@@ -8,8 +8,8 @@
 
 use crate::block_map::{BlockRef, CompiledMapping, McBlock};
 use crate::eden::{eden_voxel_idx, ColumnBands, WorldInfo};
-use crate::mc112::{from_numeric_explicit, is_door};
-use crate::pipeline::door_has_partner;
+use crate::mc112::{flat_from_numeric_explicit, from_numeric_explicit, is_door};
+use crate::pipeline::door_half;
 use serde::Serialize;
 
 /// Why a run's Minecraft block isn't simply the mapping's entry for it.
@@ -94,9 +94,14 @@ pub fn inspect(
             }
             let mut mc = mapping.lookup(block_type, paint);
             let mut note = (!mapping.is_known(block_type)).then_some(RunNote::UnknownType);
-            if is_door(mc.id) && !door_has_partner(mc, output(z - 1), output(z + 1)) {
-                mc = McBlock::AIR;
-                note = Some(RunNote::OrphanDoor);
+            if is_door(mc.id) {
+                match door_half(mc, output(z - 1), output(z + 1)) {
+                    Some(half) => mc = half,
+                    None => {
+                        mc = McBlock::AIR;
+                        note = Some(RunNote::OrphanDoor);
+                    }
+                }
             }
             let mc = named(mc);
             match runs.last_mut() {
@@ -128,8 +133,11 @@ pub fn inspect(
     }
 }
 
+/// The 1.12 name the inspector has always shown, or — for a state outside that frozen table,
+/// which R.3's materials reach easily (`spruce_door`, `granite`) — its flattened name from the
+/// registry, rather than a bare number.
 fn named(mc: McBlock) -> BlockRef {
-    match from_numeric_explicit(mc) {
+    match from_numeric_explicit(mc).or_else(|| flat_from_numeric_explicit(mc)) {
         Some((name, properties)) => BlockRef::State { name, properties },
         None => BlockRef::Numeric(mc),
     }

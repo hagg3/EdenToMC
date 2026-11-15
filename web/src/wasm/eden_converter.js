@@ -137,6 +137,30 @@ export class WorldScan {
 if (Symbol.dispose) WorldScan.prototype[Symbol.dispose] = WorldScan.prototype.free;
 
 /**
+ * Read any mapping file (v1, v2 or v3), validate it, and return
+ * `{"mapping": <normalised v3, user layer only>, "diagnostics": […], "migrated_from": 1 | 2 | null}`
+ * (`working/rules-engine-plan-2026-10-30.md` §8–9). A file that can't be read at all
+ * (`json_syntax`, `unknown_schema`, `not_a_mapping`) gives `"mapping": null` and the one
+ * fatal diagnostic; anything else imports, with broken rules flagged and skipped.
+ * @param {string} mapping_json
+ * @returns {string}
+ */
+export function check_mapping_json(mapping_json) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const ptr0 = passStringToWasm0(mapping_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.check_mapping_json(ptr0, len0);
+        deferred2_0 = ret[0];
+        deferred2_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+    }
+}
+
+/**
  * Convert a `.eden` world to a Minecraft world ZIP.
  *
  * `options_json`, when present, deserializes to [`ConvertOptions`] — one evolving JSON blob
@@ -167,7 +191,8 @@ export function convert(eden_bytes, mapping_json, options_json) {
 }
 
 /**
- * Return the default block mapping as JSON (for the web UI to display).
+ * Classic as a v2 per-id table in 1.12 names, for the pre-Stage-U mapping editor. Delete
+ * with U (plan §9.2: `presets_json()` replaces it).
  * @returns {string}
  */
 export function default_mapping_json() {
@@ -180,6 +205,46 @@ export function default_mapping_json() {
         return getStringFromWasm0(ret[0], ret[1]);
     } finally {
         wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+    }
+}
+
+/**
+ * The Eden block table (R.4) as JSON: per id 1–127, `{id, name, shape, direction, groups}`.
+ * @returns {string}
+ */
+export function eden_blocks_json() {
+    let deferred1_0;
+    let deferred1_1;
+    try {
+        const ret = wasm.eden_blocks_json();
+        deferred1_0 = ret[0];
+        deferred1_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+    }
+}
+
+/**
+ * Explain one combo (plan §9.1): the result, the winning layer/rule, the rule trace and any
+ * shape fallbacks. `{"error": …}` when the mapping can't be read.
+ * @param {string} mapping_json
+ * @param {number} block_type
+ * @param {number} paint
+ * @returns {string}
+ */
+export function explain_json(mapping_json, block_type, paint) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const ptr0 = passStringToWasm0(mapping_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.explain_json(ptr0, len0, block_type, paint);
+        deferred2_0 = ret[0];
+        deferred2_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
     }
 }
 
@@ -212,6 +277,23 @@ export function export_region(eden_bytes, format, options_json) {
 }
 
 /**
+ * The block groups mapping rules can name (R.4): `[{id, label, members}]`.
+ * @returns {string}
+ */
+export function groups_json() {
+    let deferred1_0;
+    let deferred1_1;
+    try {
+        const ret = wasm.groups_json();
+        deferred1_0 = ret[0];
+        deferred1_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+    }
+}
+
+/**
  * Every Minecraft 1.12 block this converter can emit, as JSON `[{"name":…,"id":…}]`.
  * The web UI's block picker is built from this, so it cannot offer a block the writer
  * would reject.
@@ -231,6 +313,25 @@ export function known_block_names_json() {
 }
 
 /**
+ * The built-in materials (R.3) with their slots: `[{id, label, cube, stairs, slab, fence, wall,
+ * door, trapdoor, pane, stairs_fallback}]`. Slots are flattened names, or suffixes for the dyed
+ * materials; `null` = 1.12 has none.
+ * @returns {string}
+ */
+export function materials_json() {
+    let deferred1_0;
+    let deferred1_1;
+    try {
+        const ret = wasm.materials_json();
+        deferred1_0 = ret[0];
+        deferred1_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+    }
+}
+
+/**
  * [`export::MAX_EXPORT_VOXELS`], for the web app's live region-size estimate — so the UI's
  * cap check can't drift from the one the Rust side actually enforces.
  * @returns {number}
@@ -241,12 +342,10 @@ export function max_export_voxels() {
 }
 
 /**
- * Migrate a mapping file to the current schema and return it as JSON.
- *
- * Accepts either schema: the pre-Phase-6 numeric form (`{"id": 67, "meta": 2}`) or the
- * current named form (`{"name": "minecraft:stone_stairs", "properties": {…}}`). The web
- * app runs every imported file through this rather than migrating in TypeScript, so
- * there is exactly one implementation of the migration.
+ * Bring an imported v1/v2 mapping file up to the v2 named form the pre-Stage-U editor edits
+ * (numeric pairs renamed). Refuses a v3 file, which that editor can't show. Conversions
+ * don't need this — `convert()` reads every schema — and new code should use
+ * [`check_mapping_json`], which returns v3. Delete with U.
  * @param {string} mapping_json
  * @returns {string}
  */
@@ -310,6 +409,40 @@ export function paint_colors_json() {
 }
 
 /**
+ * The paint-grid row/column selectors (R.4): `{rows, cols, special}`, each `{id, paints}`.
+ * @returns {string}
+ */
+export function paint_selectors_json() {
+    let deferred1_0;
+    let deferred1_1;
+    try {
+        const ret = wasm.paint_selectors_json();
+        deferred1_0 = ret[0];
+        deferred1_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+    }
+}
+
+/**
+ * Built-in presets (plan §9.2): `[{id, label, rules}]`.
+ * @returns {string}
+ */
+export function presets_json() {
+    let deferred1_0;
+    let deferred1_1;
+    try {
+        const ret = wasm.presets_json();
+        deferred1_0 = ret[0];
+        deferred1_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+    }
+}
+
+/**
  * The full Minecraft 1.12 registry (R.1) as JSON: one record per block, by its current
  * flattened name — `{name, legacy: {id, name}, properties, category, shapes, tags, rgb,
  * top_rgb}` (`working/rules-engine-plan-2026-10-30.md` §4.5). `properties` lists only what
@@ -327,6 +460,31 @@ export function registry_json() {
         return getStringFromWasm0(ret[0], ret[1]);
     } finally {
         wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+    }
+}
+
+/**
+ * Resolve `combos_json` (`[[type, paint], …]`) under a mapping file (any schema; empty =
+ * Classic): per combo `{type, paint, result, source, fallbacks}`. An unreadable mapping or
+ * combo list gives `{"error": <diagnostic>}`. The palette's per-edit call.
+ * @param {string} mapping_json
+ * @param {string} combos_json
+ * @returns {string}
+ */
+export function resolve_combos_json(mapping_json, combos_json) {
+    let deferred3_0;
+    let deferred3_1;
+    try {
+        const ptr0 = passStringToWasm0(mapping_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(combos_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len1 = WASM_VECTOR_LEN;
+        const ret = wasm.resolve_combos_json(ptr0, len0, ptr1, len1);
+        deferred3_0 = ret[0];
+        deferred3_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
     }
 }
 

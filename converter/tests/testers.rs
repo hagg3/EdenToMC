@@ -349,7 +349,7 @@ fn blockmap_wip_uses_only_mapped_block_types() {
 #[test]
 #[ignore = "inflates to 3.97 GB three times — run with `cargo test --release -- --ignored`"]
 fn quarry_inspect_via_checkpoints_matches_a_sequential_read() {
-    use eden_converter::block_map::{default_mapping, CompiledMapping};
+    use eden_converter::block_map::CompiledMapping;
     use eden_converter::eden::ColumnBands;
     use eden_converter::seek::CHECKPOINT_INTERVAL;
     use eden_converter::source::{StreamSource, ZipOpener};
@@ -374,7 +374,7 @@ fn quarry_inspect_via_checkpoints_matches_a_sequential_read() {
     })
     .unwrap();
 
-    let mapping = CompiledMapping::compile(&default_mapping()).unwrap();
+    let mapping = CompiledMapping::classic();
     for (entry, bytes) in &reference {
         // A block column away from the chunk corner, so the local offset is exercised too.
         let (x, y) = (entry.cx * 16 + 7, entry.cz * 16 + 11);

@@ -1,0 +1,16 @@
+
+> eden-to-mc@0.1.0 dev
+> vite
+
+
+  VITE v5.4.21  ready in 161 ms
+
+  ➜  Local:   http://localhost:5173/
+  ➜  Network: use --host to expose
+19:56:12 [vite] hmr update /src/shell/Shell.tsx
+19:56:12 [vite] hmr update /src/shell/Shell.tsx
+19:56:17 [vite] hmr update /src/shell/Shell.tsx
+19:56:17 [vite] page reload index.html
+19:56:17 [vite] hmr update /src/App.tsx
+19:56:17 [vite] hmr invalidate /src/shell/Shell.tsx Could not Fast Refresh (new export)
+19:56:17 [vite] hmr update /src/App.tsx

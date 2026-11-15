@@ -2,7 +2,7 @@
 //! `mc112` — checked against the vendored `legacy.json` it was generated from, against the
 //! frozen v1/v2 vocabulary, and against the Classic default mapping.
 
-use eden_converter::block_map::{default_mapping, CompiledMapping, McBlock};
+use eden_converter::block_map::{CompiledMapping, McBlock};
 use eden_converter::mc112::{
     self, find_block, flat_from_numeric, flat_from_numeric_explicit, flat_to_numeric,
     registry, registry_state, Shape, NAME_COLLISIONS, TAG_ATTACHMENT, TAG_DOOR, TAG_GRAVITY,
@@ -333,7 +333,7 @@ fn frozen_v2_vocabulary_agrees_with_the_registry() {
 
 #[test]
 fn every_classic_output_round_trips_through_flattened_names() {
-    let compiled = CompiledMapping::compile(&default_mapping()).unwrap();
+    let compiled = CompiledMapping::classic();
     let mut outputs = BTreeSet::new();
     for t in 0..=255u8 {
         for paint in 0..=255u8 {
@@ -353,7 +353,7 @@ fn every_classic_output_round_trips_through_flattened_names() {
 fn classic_examples_in_flattened_names() {
     // What R.2's Classic-in-1.21-names table will say, pinned against today's numbers.
     let named = |b: McBlock| flat_from_numeric(b).unwrap();
-    let compiled = CompiledMapping::compile(&default_mapping()).unwrap();
+    let compiled = CompiledMapping::classic();
     assert_eq!(named(compiled.lookup(24, 0)).0, "minecraft:cobblestone_stairs");
     assert_eq!(named(compiled.lookup(8, 0)).0, "minecraft:grass_block");
     assert_eq!(named(compiled.lookup(123, 0)).0, "minecraft:snow_block");
